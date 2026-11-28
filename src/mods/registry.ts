@@ -3,11 +3,13 @@ import type { ModDefinition } from "./definition";
 import { plainMod } from "./plain";
 import { paletteMod } from "./palette";
 import { lcdMod } from "./lcd";
+import { crtMod } from "./crt";
 
 const BUILTIN_MODS: readonly ModDefinition[] = [
   plainMod,
   paletteMod,
   lcdMod,
+  crtMod,
 ];
 
 class ModRegistry {
