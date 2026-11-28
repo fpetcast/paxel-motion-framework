@@ -1,6 +1,7 @@
 import { GridOptions } from "../interfaces/grid";
 import { ILayerInstance, Layer } from "../entities/layer";
 import { PaxelParticle } from "../entities/particle";
+import { error } from "../utils/log";
 
 class GridController {
   private width: number;
@@ -142,7 +143,7 @@ class GridController {
     const cell = this.drawLayer.particles[cellIndex];
 
     if (!cell) {
-      console.error("Cannot find cell at pos: row - col ", row, col);
+      error("Cannot find cell at pos: row - col ", row, col);
       return;
     }
 

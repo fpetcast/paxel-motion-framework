@@ -1,4 +1,6 @@
 
+import type { SimulationConfig } from "./simulation";
+
 export type UpdatePaxelRendererConfig = Partial<Pick<PaxelRendererConfig, "canvas" | "grid" | "canExport">>;
 
 export interface PaxelRendererConfig {
@@ -14,6 +16,7 @@ export interface PaxelRendererConfig {
   },
   defaultLayer: string;
   defaultColor?: string;
+  simulation?: SimulationConfig;
 }
 
 const MOTION_RENDERER_MODES = [

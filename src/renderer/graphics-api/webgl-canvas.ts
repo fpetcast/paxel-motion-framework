@@ -3,6 +3,7 @@ import { GridOptions } from "../../interfaces/grid";
 import { PaxelParticle } from "../../entities/particle";
 import { shaders } from "../../shaders/instanced-pixels";
 import { createGraphicProgram, createOrthoMatrix, parseColorRGBA, resizeCanvasToDisplaySize } from "../../utils/webgl";
+import { error } from "../../utils/log";
 
 class WebGlCanvasApi implements GraphicsApi<"webgl"> {
   private gl: WebGL2RenderingContext;
@@ -116,7 +117,7 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
     ) as WebGL2RenderingContext;
 
     if (!this.gl) {
-      console.error('Cannot initialize webgl context');
+      error('Cannot initialize webgl context');
     }
 
     this.gl.clearColor(0.0, 0.0, 0.0, 0.0);

@@ -1,5 +1,6 @@
 import { Layer } from "../entities/layer";
 import { IMotionParticle } from "../entities/particle";
+import { error } from "../utils/log";
 
 class LayersController {
   private layers: Layer[] = [];
@@ -40,7 +41,7 @@ class LayersController {
       this.lookup.delete(name);
       return dropLayerIndex;
     } else {
-      console.error('Cannot find layer: ', name);
+      error('Cannot find layer: ', name);
       return -1;
     }
   }
@@ -75,6 +76,14 @@ class LayersController {
     }
 
     this.layers[toIndex] = layer;
+    this.rebuildLookup();
+  }
+
+  private rebuildLookup() {
+    this.lookup.clear();
+    this.layers.forEach((layer, index) => {
+      this.lookup.set(layer.name, index);
+    });
   }
 
   getByIndex(index: number) {
@@ -94,10 +103,9 @@ class LayersController {
 
     if (layerIndex >= 0) {
       return this.layers[layerIndex];
-    } else {
-      console.warn('Cannot find layer: ', name);
-      return undefined
     }
+
+    return undefined;
   }
 
   clearAll() {
@@ -114,7 +122,7 @@ class LayersController {
       layer.lookup.clear();
       layer.particles = [];
     } else {
-      console.error('Cannot clear layer: ', name);
+      error('Cannot clear layer: ', name);
     }
   }
 

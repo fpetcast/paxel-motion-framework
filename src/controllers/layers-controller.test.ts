@@ -49,6 +49,19 @@ describe('LayersController', () => {
     expect(controller.getByIndex(0)).toBe(third);
   });
 
+  it('keeps the name lookup consistent after a reorder', () => {
+    const controller = new LayersController();
+    const first = controller.create('first');
+    const third = controller.create('third');
+
+    controller.changeOrder('third', 0);
+
+    expect(controller.getByName('first')).toBe(first);
+    expect(controller.getByName('third')).toBe(third);
+    expect(controller.drop('first')).toBe(1);
+    expect(controller.list()).toEqual(['third']);
+  });
+
   it('filters particles by layer visibility, particle visibility and layer names', () => {
     const controller = new LayersController();
     const first = controller.create('first');

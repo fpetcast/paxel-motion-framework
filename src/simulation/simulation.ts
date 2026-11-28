@@ -1,0 +1,223 @@
+import type { ILayerInstance } from "../entities/layer";
+import type { MotionVector2 } from "../interfaces/particle";
+import { SimulationConfig, SimulationContext } from "../interfaces/simulation";
+import { CollisionSystem } from "../systems/collision-system";
+import { ForceSystem } from "../systems/force-system";
+import { LoopSystem } from "../systems/loop-system";
+import { warn } from "../utils/log";
+
+const MAX_DELTA_MS = 200;
+const MAX_ACCUMULATED_MS = 250;
+const DEFAULT_TARGET_FPS = 15;
+const DEFAULT_MAX_FPS = 60;
+
+/**
+ * Advances time: fixed-step loop, one instance-owned set of systems and the
+ * per-step physics over particles. Drawing is delegated to the context through
+ * the onFrame invalidation hook; the simulation never imports the renderer.
+ */
+class Simulation {
+  readonly loopSystem: LoopSystem;
+  readonly forceSystem: ForceSystem;
+  readonly collisionSystem: CollisionSystem;
+
+  private targetFPS: number;
+  private maxFPS: number;
+
+  private lastTime = 0;
+  private accumulator = 0;
+  private loopFrameId: number | null = null;
+  private running = false;
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  private get frameDuration(): number {
+    return 1000 / this.targetFPS;
+  }
+
+  constructor(
+    private context: SimulationContext,
+    config: SimulationConfig = {},
+  ) {
+    this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
+    this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+
+    this.loopSystem = new LoopSystem(config.loop);
+    this.forceSystem = new ForceSystem(config.force);
+    this.collisionSystem = new CollisionSystem(config.collision);
+  }
+
+  start() {
+    if (this.running) {
+      return;
+    }
+
+    this.running = true;
+    this.lastTime = performance.now();
+    this.accumulator = 0;
+
+    this.loop();
+  }
+
+  stop() {
+    if (!this.running) {
+      return;
+    }
+
+    this.running = false;
+
+    if (this.loopFrameId !== null) {
+      cancelAnimationFrame(this.loopFrameId);
+      this.loopFrameId = null;
+    }
+  }
+
+  /**
+   * Rewinds playback: every particle on every layer returns to its origin and
+   * becomes visible and unfrozen, regardless of current visibility.
+   */
+  reset() {
+    this.loopSystem.resetTimer();
+
+    this.context.layers.getAll().forEach((layer) => {
+      layer.particles.forEach((particle) => {
+        particle.restoreOriginalPosition();
+        particle.setFreeze(false);
+        particle.setVisible(true);
+      });
+    });
+
+    this.accumulator = 0;
+    this.context.onFrame();
+  }
+
+  setFPS(fps: number) {
+    if (fps > this.maxFPS) {
+      warn("The max fps limit is set to", this.maxFPS);
+      return;
+    }
+
+    this.targetFPS = fps;
+  }
+
+  /** Drops a layer from every system, so a removed layer is no longer simulated. */
+  forgetLayer(layer: ILayerInstance) {
+    this.loopSystem.unregister(layer);
+    this.forceSystem.unregister(layer);
+    this.collisionSystem.unregister(layer);
+  }
+
+  private loop(now?: number) {
+    if (!this.running) {
+      return;
+    }
+
+    const currentTime = now ?? performance.now();
+
+    const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
+    this.lastTime = currentTime;
+    this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
+
+    while (this.accumulator >= this.frameDuration) {
+      this.step(this.frameDuration);
+      this.accumulator -= this.frameDuration;
+    }
+
+    this.context.onFrame();
+
+    if (this.running) {
+      this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
+    }
+  }
+
+  /** One fixed tick: exactly one frame duration of simulated time. */
+  private step(dt: number) {
+    this.loopSystem.update(dt);
+
+    const layers = this.context.layers.getAll();
+
+    for (const layer of layers) {
+      if (!layer.visible) {
+        continue;
+      }
+
+      const isForceEnabled = this.forceSystem.isRegistered(layer);
+      const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
+
+      const totalLayerForce = isForceEnabled
+        ? this.forceSystem.getLayerForcesResult(layer)
+        : undefined;
+
+      const collisionOptions = isCollisionEnabled
+        ? this.collisionSystem.getLayerCollisionOptions(layer)
+        : undefined;
+
+      const collidersLayers = isCollisionEnabled
+        ? this.collisionSystem.getLayerColliders(layer)
+        : [];
+
+      const collidersParticles = collidersLayers.length > 0
+        ? this.context.layers.getParticles({ includeLayers: collidersLayers })
+        : [];
+
+      for (const particle of layer.particles) {
+        if (particle.isFreezed) {
+          continue;
+        }
+
+        let updatePos: MotionVector2 = { ...particle.position };
+
+        if (totalLayerForce) {
+          updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
+        }
+
+        if (isCollisionEnabled) {
+          if (collisionOptions?.stopOnBounds) {
+            const checkBoundsCollision = this.collisionSystem.checkBoundsCollision(
+              this.context.canvas,
+              layer,
+              particle,
+              updatePos
+            );
+
+            if (checkBoundsCollision) {
+              this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
+              continue;
+            }
+          }
+
+          let isParticleCollision = false;
+
+          for (const colliderParticle of collidersParticles) {
+            if (particle.id === colliderParticle.id) {
+              continue;
+            }
+
+            isParticleCollision = this.collisionSystem.checkParticleCollision(
+              layer,
+              particle,
+              updatePos,
+              colliderParticle
+            );
+
+            if (isParticleCollision) {
+              break;
+            }
+          }
+
+          if (isParticleCollision) {
+            continue;
+          }
+        }
+
+        particle.setPosition(updatePos.x, updatePos.y);
+      }
+    }
+
+    this.loopSystem.checkLoop();
+  }
+}
+
+export { Simulation };
