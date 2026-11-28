@@ -192,13 +192,13 @@ paxelRenderer.setLayerVisibility(notVisible, false);
 One of the coolest things you can do is to make static objects
 start moving, like a magician, or nowadays like animators.
 
-The frameworks supports an **animation loop** that can be controlled
+The framework supports a **fixed-step loop** that can be controlled
 as you like using three methods.
 
 ```typescript
 paxelRenderer.start(); // start physics simulation
 paxelRenderer.stop(); // stop physics simulation
-paxelRenderer.reset(); // restart physics simulation from original positions
+paxelRenderer.reset(); // rewind: restore original positions, unfreeze and show every particle
 ```
 
 But playing a physics simulation will involve to register **forces**
@@ -209,12 +209,12 @@ the **vector** which will be **added to the position** of the layers. Only the *
 that are **subscribed to the force** will be impacted when playing the simulation.
 
 ```typescript
-// this will create a force in the simulation with the specificed vector and a name
+// this will create a force in the simulation with the specified vector and a name
 const force = {
   x: 1,
   y: 0
 };
-paxelRenderer.createForce(force.name, force);
+paxelRenderer.createForce("wind", force);
 
 // create a layer or register one yet created to the force
 const movingLayer = "moving-layer"
@@ -229,7 +229,7 @@ a **restart** for all the pixels involved, that will return to the **original po
 like in an animation cycle.
 
 ```typescript
-// maxFps set to 30
+// target FPS (15 by default); setFPS above the default 60 cap is rejected with a warning
 let fps = 15;
 paxelRenderer.setFPS(fps);
 
