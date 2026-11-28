@@ -1,4 +1,12 @@
-//#region src/utils/webgl.ts
+// src/utils/log.ts
+const warn = (...args) => {
+	console.warn(...args);
+};
+const error = (...args) => {
+	console.error(...args);
+};
+
+// src/utils/webgl.ts
 function resizeCanvasToDisplaySize(canvas) {
 	const displayWidth = canvas.clientWidth;
 	const displayHeight = canvas.clientHeight;
@@ -61,7 +69,7 @@ function parseColorRGBA(color) {
 		} else {
 			const numMatch = color.match(/^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/);
 			if (!numMatch) {
-				console.error(`Color format not valid: "${color}"`);
+				error(`Color format not valid: "${color}"`);
 				return new Float32Array([
 					1,
 					1,
@@ -89,7 +97,7 @@ const loadShader = (gl, source, type) => {
 	gl.compileShader(shader);
 	if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
 		const errorMsg = `An error occurred compiling the shaders: ${gl.getShaderInfoLog(shader)}`;
-		console.error(errorMsg);
+		error(errorMsg);
 		gl.deleteShader(shader);
 		throw new Error(errorMsg);
 	}
@@ -104,14 +112,13 @@ const createGraphicProgram = (gl, params) => {
 	gl.linkProgram(shaderProgram);
 	if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
 		const errorMsg = `Unable to initialize the shader program: ${gl.getProgramInfoLog(shaderProgram)}`;
-		console.error(errorMsg);
+		error(errorMsg);
 		throw new Error(errorMsg);
 	}
 	return shaderProgram;
 };
 
-//#endregion
-//#region src/entities/particle/index.ts
+// src/entities/particle/index.ts
 var PaxelParticle = class {
 	get id() {
 		return this._id;
@@ -179,8 +186,7 @@ var PaxelParticle = class {
 	}
 };
 
-//#endregion
-//#region src/controllers/grid-controller.ts
+// src/controllers/grid-controller.ts
 var GridController = class {
 	get motionParticles() {
 		return this.drawLayer.particles;
@@ -270,7 +276,7 @@ var GridController = class {
 		const cellIndex = this.getCellIndex(row, col);
 		const cell = this.drawLayer.particles[cellIndex];
 		if (!cell) {
-			console.error("Cannot find cell at pos: row - col ", row, col);
+			error("Cannot find cell at pos: row - col ", row, col);
 			return;
 		}
 		if (cell.getColor() !== data.color) cell.setColor(data.color);
@@ -280,11 +286,9 @@ var GridController = class {
 		return this.drawLayer.lookup.get(positionKey) ?? -1;
 	}
 	getCellGridPosition(x, y) {
-		const row = Math.floor(y / this.cellSize);
-		const column = Math.floor(x / this.cellSize);
 		return {
-			row,
-			column
+			row: Math.floor(y / this.cellSize),
+			column: Math.floor(x / this.cellSize)
 		};
 	}
 	posKey(x, y) {
@@ -292,272 +296,7 @@ var GridController = class {
 	}
 };
 
-//#endregion
-//#region src/systems/system.abstract.ts
-var SystemAbstract = class {
-	constructor() {
-		this.registry = /* @__PURE__ */ new Map();
-	}
-	apply(layer, apply = true) {
-		if (apply) this.register(layer);
-		else this.unregister(layer);
-	}
-	toggle(layer) {
-		if (this.isRegistered(layer)) this.unregister(layer);
-		else this.register(layer);
-	}
-	register(layer) {
-		if (this.isRegistered(layer)) return;
-		this.registry.set(layer.name, layer);
-	}
-	isRegistered(layer) {
-		return this.registry.get(layer.name) !== void 0;
-	}
-	unregister(layer) {
-		return this.registry.delete(layer.name);
-	}
-};
-
-//#endregion
-//#region src/systems/loop-system.ts
-var LoopSystem = class LoopSystem extends SystemAbstract {
-	init() {
-		if (this.loopTimer <= 0) this.reset();
-	}
-	update(time) {
-		this.loopTimer -= time;
-	}
-	checkLoop() {
-		if (this.loopTimer > 0) return false;
-		this.registry.forEach((layer) => {
-			this.loop(layer);
-		});
-		this.reset();
-		return true;
-	}
-	reset() {
-		this.loopTimer = this.loopAfter;
-	}
-	setLoopAfter(after) {
-		this.loopAfter = after;
-	}
-	loop(layer) {
-		layer.particles.forEach((particle) => {
-			particle.restoreOriginalPosition();
-			particle.setFreeze(false);
-			particle.setVisible(true);
-		});
-	}
-	constructor() {
-		super();
-		this.loopAfter = 2e3;
-		this.loopTimer = 0;
-	}
-	static get instance() {
-		if (!LoopSystem._instance) LoopSystem._instance = new LoopSystem();
-		return LoopSystem._instance;
-	}
-};
-
-//#endregion
-//#region src/systems/collision-system.ts
-var CollisionSystem = class CollisionSystem extends SystemAbstract {
-	init() {}
-	update(time) {}
-	getLayerCollisionOptions(layer) {
-		return this.collisionLayers.get(layer);
-	}
-	getLayerColliders(layer) {
-		return this.collisionLayers.get(layer)?.colliders || [];
-	}
-	setLayerCollisionOptions(layer, collisionOptions) {
-		const layerCollisionOptions = this.collisionLayers.get(layer);
-		if (layerCollisionOptions) this.collisionLayers.set(layer, {
-			...layerCollisionOptions,
-			...collisionOptions
-		});
-		else this.collisionLayers.set(layer, collisionOptions);
-	}
-	isColliding(colliderA, colliderB) {
-		return colliderA.position.x < colliderB.position.x + colliderB.size.x && colliderA.position.x + colliderA.size.x > colliderB.position.x && colliderA.position.y < colliderB.position.y + colliderB.size.y && colliderA.position.y + colliderA.size.y > colliderB.position.y;
-	}
-	isOutOfBounds(collider, canvas) {
-		const outLeft = collider.position.x < 0;
-		const outRight = collider.position.x >= canvas.width;
-		const outTop = collider.position.y < 0;
-		const outBottom = collider.position.y >= canvas.height;
-		return {
-			out: outLeft || outRight || outTop || outBottom,
-			outLeft,
-			outBottom,
-			outRight,
-			outTop
-		};
-	}
-	checkParticleCollision(layer, colliderA, colliderAPosition, colliderB) {
-		const layerCollisionOptions = this.getLayerCollisionOptions(layer);
-		if (this.isColliding({
-			position: colliderAPosition,
-			size: colliderA.size
-		}, {
-			position: colliderB.position,
-			size: colliderB.size
-		}) && layerCollisionOptions) {
-			this.resolveCollisionResponse(colliderA, layerCollisionOptions);
-			return true;
-		}
-		return false;
-	}
-	resolveCollisionResponse(particle, layerCollisionOptions) {
-		if (layerCollisionOptions?.destroyOnCollision) this.resolveCollisionByType(particle, "destroy");
-		else if (layerCollisionOptions?.loopOnCollision) this.resolveCollisionByType(particle, "loop");
-		else this.resolveCollisionByType(particle, "freeze");
-	}
-	resolveCollisionByType(particle, collisionResponse) {
-		switch (collisionResponse) {
-			case "destroy":
-				particle.setVisible(false);
-				particle.setFreeze(true);
-				break;
-			case "loop":
-				particle.restoreOriginalPosition();
-				break;
-			case "freeze":
-				particle.setFreeze(true);
-				break;
-			default: break;
-		}
-	}
-	checkBoundsCollision(canvas, layer, particle, position) {
-		const layerCollisionOptions = this.getLayerCollisionOptions(layer);
-		const { outLeft, outRight, outBottom, outTop, out } = this.isOutOfBounds({
-			position,
-			size: particle.size
-		}, canvas);
-		if (out) {
-			if (layerCollisionOptions?.destroyOnCollision) {
-				particle.setVisible(false);
-				particle.setFreeze(true);
-			} else if (layerCollisionOptions?.loopOnCollision) particle.restoreOriginalPosition();
-			else if (layerCollisionOptions?.stopOnBounds) {
-				const canvasMeasures = this.getCanvasMeasures(canvas);
-				if (outBottom) particle.setPosition(position.x, canvasMeasures.bottom - particle.size.x);
-				else if (outTop) particle.setPosition(position.x, canvasMeasures.top);
-				else if (outLeft) particle.setPosition(canvasMeasures.left, position.y);
-				else if (outRight) particle.setPosition(canvasMeasures.right - particle.size.x, position.y);
-				particle.setFreeze(true);
-			}
-			return true;
-		}
-		return false;
-	}
-	getCanvasMeasures(canvas) {
-		return {
-			top: 0,
-			left: 0,
-			right: canvas.width,
-			bottom: canvas.height
-		};
-	}
-	constructor() {
-		super();
-		this.collisionLayers = /* @__PURE__ */ new Map();
-	}
-	static get instance() {
-		if (!CollisionSystem._instance) CollisionSystem._instance = new CollisionSystem();
-		return CollisionSystem._instance;
-	}
-};
-
-//#endregion
-//#region src/systems/force-system.ts
-var ForceSystem = class ForceSystem extends SystemAbstract {
-	init() {}
-	update(time) {}
-	clear() {
-		this.forces = [];
-	}
-	addForceToLayer(layer, forceName) {
-		const force = this.getForceByName(forceName);
-		if (force) {
-			const layerForces = this.getForcesOnLayer(layer);
-			this.forcesOnLayers.set(layer, Array.from(new Set([...layerForces, force])));
-		}
-	}
-	removeForceFromLayer(layer, forceName) {
-		const layerForces = this.getForcesOnLayer(layer);
-		const forceIndex = layerForces.findIndex((f) => f.name === forceName);
-		if (forceIndex >= 0) {
-			layerForces.splice(forceIndex, 1);
-			this.forcesOnLayers.set(layer, layerForces);
-		}
-	}
-	getForcesOnLayer(layer) {
-		return this.forcesOnLayers.get(layer) || [];
-	}
-	getLayerForcesResult(layer) {
-		const forces = this.getForcesOnLayer(layer);
-		const zeroForce = {
-			x: 0,
-			y: 0
-		};
-		return forces?.reduce((result, force) => {
-			result.x += force.intensity.x;
-			result.y += force.intensity.y;
-			return result;
-		}, zeroForce) ?? zeroForce;
-	}
-	getForceByName(forceName) {
-		const searched = this.forces.find((f) => f.name === forceName);
-		if (!searched) console.warn("Cannot find force with name:", searched);
-		return searched;
-	}
-	upsertForce(name, intensity) {
-		this.forces.push({
-			name,
-			intensity
-		});
-	}
-	removeForce(name) {
-		const removeIndex = this.forces.findIndex((f) => f.name === name);
-		if (removeIndex >= 0) {
-			this.forces.splice(removeIndex, 1);
-			return removeIndex;
-		}
-		return -1;
-	}
-	applyForceToParticle(forceIntensity, particle) {
-		const appliedForce = this.computeForce(particle, forceIntensity);
-		return {
-			x: particle.position.x + appliedForce.x,
-			y: particle.position.y + appliedForce.y
-		};
-	}
-	/**
-	* Convert force from grid unit to pixels
-	* @param particle 
-	* @param force vector representing x and y units on grid per step 
-	* @returns 
-	*/
-	computeForce(particle, force) {
-		return {
-			x: particle.size.x * force.x,
-			y: particle.size.y * force.y
-		};
-	}
-	constructor() {
-		super();
-		this.forces = [];
-		this.forcesOnLayers = /* @__PURE__ */ new Map();
-	}
-	static get instance() {
-		if (!ForceSystem._instance) ForceSystem._instance = new ForceSystem();
-		return ForceSystem._instance;
-	}
-};
-
-//#endregion
-//#region src/entities/layer/index.ts
+// src/entities/layer/index.ts
 var Layer = class {
 	constructor(params) {
 		this.particles = [];
@@ -573,8 +312,7 @@ var Layer = class {
 	}
 };
 
-//#endregion
-//#region src/controllers/layers-controller.ts
+// src/controllers/layers-controller.ts
 var LayersController = class {
 	constructor() {
 		this.layers = [];
@@ -606,7 +344,7 @@ var LayersController = class {
 			this.lookup.delete(name);
 			return dropLayerIndex;
 		} else {
-			console.error("Cannot find layer: ", name);
+			error("Cannot find layer: ", name);
 			return -1;
 		}
 	}
@@ -616,7 +354,7 @@ var LayersController = class {
 		});
 	}
 	changeOrder(name, toIndex) {
-		const fromIndex = this.layers.findIndex((layer$1) => layer$1.name === name);
+		const fromIndex = this.layers.findIndex((layer) => layer.name === name);
 		if (fromIndex === -1) return;
 		if (toIndex < 0 || toIndex >= this.layers.length) return;
 		if (fromIndex === toIndex) return;
@@ -624,6 +362,13 @@ var LayersController = class {
 		if (fromIndex < toIndex) for (let i = fromIndex; i < toIndex; i++) this.layers[i] = this.layers[i + 1];
 		else for (let i = fromIndex; i > toIndex; i--) this.layers[i] = this.layers[i - 1];
 		this.layers[toIndex] = layer;
+		this.rebuildLookup();
+	}
+	rebuildLookup() {
+		this.lookup.clear();
+		this.layers.forEach((layer, index) => {
+			this.lookup.set(layer.name, index);
+		});
 	}
 	getByIndex(index) {
 		return this.layers[index];
@@ -635,10 +380,6 @@ var LayersController = class {
 	getByName(name) {
 		const layerIndex = this.lookup.get(name) ?? -1;
 		if (layerIndex >= 0) return this.layers[layerIndex];
-		else {
-			console.warn("Cannot find layer: ", name);
-			return;
-		}
 	}
 	clearAll() {
 		this.layers.forEach((layer) => {
@@ -651,7 +392,7 @@ var LayersController = class {
 		if (layer) {
 			layer.lookup.clear();
 			layer.particles = [];
-		} else console.error("Cannot clear layer: ", name);
+		} else error("Cannot clear layer: ", name);
 	}
 	setActive(name) {
 		this.active = name;
@@ -681,8 +422,7 @@ var LayersController = class {
 	}
 };
 
-//#endregion
-//#region src/shaders/instanced-pixels/index.ts
+// src/shaders/instanced-pixels/index.ts
 function shaders() {
 	return {
 		fragment: `#version 300 es
@@ -713,8 +453,7 @@ function shaders() {
 	};
 }
 
-//#endregion
-//#region src/renderer/graphics-api/webgl-canvas.ts
+// src/renderer/graphics-api/webgl-canvas.ts
 var WebGlCanvasApi = class {
 	get inited() {
 		return this._inited;
@@ -780,7 +519,7 @@ var WebGlCanvasApi = class {
 			alpha: true,
 			preserveDrawingBuffer: this.canExport
 		});
-		if (!this.gl) console.error("Cannot initialize webgl context");
+		if (!this.gl) error("Cannot initialize webgl context");
 		this.gl.clearColor(0, 0, 0, 0);
 		this.gl.clear(this.gl.COLOR_BUFFER_BIT);
 		this.resize();
@@ -830,18 +569,384 @@ var WebGlCanvasApi = class {
 	}
 };
 
-//#endregion
-//#region src/renderer/index.ts
-var PaxelRenderer = class {
-	get minFrameDuration() {
-		return 1e3 / this.maxFPS;
+// src/systems/system.abstract.ts
+var SystemAbstract = class {
+	constructor() {
+		this.registry = /* @__PURE__ */ new Map();
+	}
+	apply(layer, apply = true) {
+		if (apply) this.register(layer);
+		else this.unregister(layer);
+	}
+	toggle(layer) {
+		if (this.isRegistered(layer)) this.unregister(layer);
+		else this.register(layer);
+	}
+	register(layer) {
+		if (this.isRegistered(layer)) return;
+		this.registry.set(layer.name, layer);
+	}
+	isRegistered(layer) {
+		return this.registry.get(layer.name) !== void 0;
+	}
+	unregister(layer) {
+		return this.registry.delete(layer.name);
+	}
+};
+
+// src/systems/collision-system.ts
+var CollisionSystem = class extends SystemAbstract {
+	constructor(_options = {}) {
+		super();
+		this.collisionLayers = /* @__PURE__ */ new Map();
+	}
+	update(_time) {}
+	getLayerCollisionOptions(layer) {
+		return this.collisionLayers.get(layer);
+	}
+	getLayerColliders(layer) {
+		return this.collisionLayers.get(layer)?.colliders || [];
+	}
+	setLayerCollisionOptions(layer, collisionOptions) {
+		const layerCollisionOptions = this.collisionLayers.get(layer);
+		if (layerCollisionOptions) this.collisionLayers.set(layer, {
+			...layerCollisionOptions,
+			...collisionOptions
+		});
+		else this.collisionLayers.set(layer, collisionOptions);
+	}
+	isColliding(colliderA, colliderB) {
+		return colliderA.position.x < colliderB.position.x + colliderB.size.x && colliderA.position.x + colliderA.size.x > colliderB.position.x && colliderA.position.y < colliderB.position.y + colliderB.size.y && colliderA.position.y + colliderA.size.y > colliderB.position.y;
+	}
+	isOutOfBounds(collider, canvas) {
+		const outLeft = collider.position.x < 0;
+		const outRight = collider.position.x >= canvas.width;
+		const outTop = collider.position.y < 0;
+		const outBottom = collider.position.y >= canvas.height;
+		return {
+			out: outLeft || outRight || outTop || outBottom,
+			outLeft,
+			outBottom,
+			outRight,
+			outTop
+		};
+	}
+	checkParticleCollision(layer, colliderA, colliderAPosition, colliderB) {
+		const layerCollisionOptions = this.getLayerCollisionOptions(layer);
+		if (this.isColliding({
+			position: colliderAPosition,
+			size: colliderA.size
+		}, {
+			position: colliderB.position,
+			size: colliderB.size
+		}) && layerCollisionOptions) {
+			this.resolveCollisionResponse(colliderA, layerCollisionOptions);
+			return true;
+		}
+		return false;
+	}
+	resolveCollisionResponse(particle, layerCollisionOptions) {
+		if (layerCollisionOptions?.destroyOnCollision) this.resolveCollisionByType(particle, "destroy");
+		else if (layerCollisionOptions?.loopOnCollision) this.resolveCollisionByType(particle, "loop");
+		else this.resolveCollisionByType(particle, "freeze");
+	}
+	resolveCollisionByType(particle, collisionResponse) {
+		switch (collisionResponse) {
+			case "destroy":
+				particle.setVisible(false);
+				particle.setFreeze(true);
+				break;
+			case "loop":
+				particle.restoreOriginalPosition();
+				break;
+			case "freeze": particle.setFreeze(true);
+		}
+	}
+	checkBoundsCollision(canvas, layer, particle, position) {
+		const layerCollisionOptions = this.getLayerCollisionOptions(layer);
+		const { outLeft, outRight, outBottom, outTop, out } = this.isOutOfBounds({
+			position,
+			size: particle.size
+		}, canvas);
+		if (out) {
+			if (layerCollisionOptions?.destroyOnCollision) {
+				particle.setVisible(false);
+				particle.setFreeze(true);
+			} else if (layerCollisionOptions?.loopOnCollision) particle.restoreOriginalPosition();
+			else if (layerCollisionOptions?.stopOnBounds) {
+				const canvasMeasures = this.getCanvasMeasures(canvas);
+				if (outBottom) particle.setPosition(position.x, canvasMeasures.bottom - particle.size.y);
+				else if (outTop) particle.setPosition(position.x, canvasMeasures.top);
+				else if (outLeft) particle.setPosition(canvasMeasures.left, position.y);
+				else if (outRight) particle.setPosition(canvasMeasures.right - particle.size.x, position.y);
+				particle.setFreeze(true);
+			}
+			return true;
+		}
+		return false;
+	}
+	getCanvasMeasures(canvas) {
+		return {
+			top: 0,
+			left: 0,
+			right: canvas.width,
+			bottom: canvas.height
+		};
+	}
+};
+
+// src/systems/force-system.ts
+var ForceSystem = class extends SystemAbstract {
+	constructor(_options = {}) {
+		super();
+		this.forces = [];
+		this.forcesOnLayers = /* @__PURE__ */ new Map();
+	}
+	update(_time) {}
+	clear() {
+		this.forces = [];
+		this.forcesOnLayers.clear();
+	}
+	addForceToLayer(layer, forceName) {
+		const force = this.getForceByName(forceName);
+		if (!force) return;
+		const layerForces = this.getForcesOnLayer(layer);
+		if (layerForces.includes(force)) return;
+		this.forcesOnLayers.set(layer, [...layerForces, force]);
+	}
+	removeForceFromLayer(layer, forceName) {
+		const nextForces = this.getForcesOnLayer(layer).filter((force) => force.name !== forceName);
+		if (nextForces.length > 0) this.forcesOnLayers.set(layer, nextForces);
+		else this.forcesOnLayers.delete(layer);
+	}
+	getForcesOnLayer(layer) {
+		return this.forcesOnLayers.get(layer) || [];
+	}
+	getLayerForcesResult(layer) {
+		return this.getForcesOnLayer(layer).reduce((result, force) => {
+			result.x += force.intensity.x;
+			result.y += force.intensity.y;
+			return result;
+		}, {
+			x: 0,
+			y: 0
+		});
+	}
+	getForceByName(forceName) {
+		return this.forces.find((force) => force.name === forceName);
+	}
+	/**
+	* Registers a force, updating it in place when the name already exists.
+	* Layer associations hold the force object, so replacing it would detach
+	* the update from the layers that already use it.
+	*/
+	upsertForce(name, intensity) {
+		const existing = this.getForceByName(name);
+		if (existing) {
+			existing.intensity = intensity;
+			return;
+		}
+		this.forces.push({
+			name,
+			intensity
+		});
+	}
+	removeForce(name) {
+		const removeIndex = this.forces.findIndex((force) => force.name === name);
+		if (removeIndex < 0) return -1;
+		const [removed] = this.forces.splice(removeIndex, 1);
+		this.forcesOnLayers.forEach((layerForces, layer) => {
+			const nextForces = layerForces.filter((force) => force !== removed);
+			if (nextForces.length > 0) this.forcesOnLayers.set(layer, nextForces);
+			else this.forcesOnLayers.delete(layer);
+		});
+		return removeIndex;
+	}
+	applyForceToParticle(forceIntensity, particle) {
+		const appliedForce = this.computeForce(particle, forceIntensity);
+		return {
+			x: particle.position.x + appliedForce.x,
+			y: particle.position.y + appliedForce.y
+		};
+	}
+	/**
+	* Convert force from grid unit to pixels
+	* @param particle 
+	* @param force vector representing x and y units on grid per step 
+	* @returns 
+	*/
+	computeForce(particle, force) {
+		return {
+			x: particle.size.x * force.x,
+			y: particle.size.y * force.y
+		};
+	}
+};
+
+// src/systems/loop-system.ts
+const DEFAULT_LOOP_AFTER_MS = 2e3;
+var LoopSystem = class extends SystemAbstract {
+	constructor(options = {}) {
+		super();
+		this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+		this.loopTimer = this.loopAfter;
+	}
+	update(time) {
+		this.loopTimer -= time;
+	}
+	checkLoop() {
+		if (this.loopTimer > 0) return false;
+		this.registry.forEach((layer) => {
+			this.loop(layer);
+		});
+		this.resetTimer();
+		return true;
+	}
+	/**
+	* Restarts the loop countdown without touching particles.
+	* Playback rewind lives in Simulation.reset().
+	*/
+	resetTimer() {
+		this.loopTimer = this.loopAfter;
+	}
+	setLoopAfter(after) {
+		this.loopAfter = after;
+	}
+	loop(layer) {
+		layer.particles.forEach((particle) => {
+			particle.restoreOriginalPosition();
+			particle.setFreeze(false);
+			particle.setVisible(true);
+		});
+	}
+};
+
+// src/simulation/simulation.ts
+const MAX_DELTA_MS = 200;
+const MAX_ACCUMULATED_MS = 250;
+const DEFAULT_TARGET_FPS = 15;
+const DEFAULT_MAX_FPS = 60;
+/**
+* Advances time: fixed-step loop, one instance-owned set of systems and the
+* per-step physics over particles. Drawing is delegated to the context through
+* the onFrame invalidation hook; the simulation never imports the renderer.
+*/
+var Simulation = class {
+	get isRunning() {
+		return this.running;
 	}
 	get frameDuration() {
 		return 1e3 / this.targetFPS;
 	}
-	get isRunning() {
-		return this.running;
+	constructor(context, config = {}) {
+		this.context = context;
+		this.lastTime = 0;
+		this.accumulator = 0;
+		this.loopFrameId = null;
+		this.running = false;
+		this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
+		this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+		this.loopSystem = new LoopSystem(config.loop);
+		this.forceSystem = new ForceSystem(config.force);
+		this.collisionSystem = new CollisionSystem(config.collision);
 	}
+	start() {
+		if (this.running) return;
+		this.running = true;
+		this.lastTime = performance.now();
+		this.accumulator = 0;
+		this.loop();
+	}
+	stop() {
+		if (!this.running) return;
+		this.running = false;
+		if (this.loopFrameId !== null) {
+			cancelAnimationFrame(this.loopFrameId);
+			this.loopFrameId = null;
+		}
+	}
+	/**
+	* Rewinds playback: every particle on every layer returns to its origin and
+	* becomes visible and unfrozen, regardless of current visibility.
+	*/
+	reset() {
+		this.loopSystem.resetTimer();
+		this.context.layers.getAll().forEach((layer) => {
+			layer.particles.forEach((particle) => {
+				particle.restoreOriginalPosition();
+				particle.setFreeze(false);
+				particle.setVisible(true);
+			});
+		});
+		this.accumulator = 0;
+		this.context.onFrame();
+	}
+	setFPS(fps) {
+		if (fps > this.maxFPS) {
+			warn("The max fps limit is set to", this.maxFPS);
+			return;
+		}
+		this.targetFPS = fps;
+	}
+	/** Drops a layer from every system, so a removed layer is no longer simulated. */
+	forgetLayer(layer) {
+		this.loopSystem.unregister(layer);
+		this.forceSystem.unregister(layer);
+		this.collisionSystem.unregister(layer);
+	}
+	loop(now) {
+		if (!this.running) return;
+		const currentTime = now ?? performance.now();
+		const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
+		this.lastTime = currentTime;
+		this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
+		while (this.accumulator >= this.frameDuration) {
+			this.step(this.frameDuration);
+			this.accumulator -= this.frameDuration;
+		}
+		this.context.onFrame();
+		if (this.running) this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
+	}
+	/** One fixed tick: exactly one frame duration of simulated time. */
+	step(dt) {
+		this.loopSystem.update(dt);
+		const layers = this.context.layers.getAll();
+		for (const layer of layers) {
+			if (!layer.visible) continue;
+			const isForceEnabled = this.forceSystem.isRegistered(layer);
+			const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
+			const totalLayerForce = isForceEnabled ? this.forceSystem.getLayerForcesResult(layer) : void 0;
+			const collisionOptions = isCollisionEnabled ? this.collisionSystem.getLayerCollisionOptions(layer) : void 0;
+			const collidersLayers = isCollisionEnabled ? this.collisionSystem.getLayerColliders(layer) : [];
+			const collidersParticles = collidersLayers.length > 0 ? this.context.layers.getParticles({ includeLayers: collidersLayers }) : [];
+			for (const particle of layer.particles) {
+				if (particle.isFreezed) continue;
+				let updatePos = { ...particle.position };
+				if (totalLayerForce) updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
+				if (isCollisionEnabled) {
+					if (collisionOptions?.stopOnBounds) {
+						if (this.collisionSystem.checkBoundsCollision(this.context.canvas, layer, particle, updatePos)) {
+							this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
+							continue;
+						}
+					}
+					let isParticleCollision = false;
+					for (const colliderParticle of collidersParticles) {
+						if (particle.id === colliderParticle.id) continue;
+						isParticleCollision = this.collisionSystem.checkParticleCollision(layer, particle, updatePos, colliderParticle);
+						if (isParticleCollision) break;
+					}
+					if (isParticleCollision) continue;
+				}
+				particle.setPosition(updatePos.x, updatePos.y);
+			}
+		}
+		this.loopSystem.checkLoop();
+	}
+};
+
+// src/renderer/index.ts
+var PaxelRenderer = class {
 	constructor(canvas, config = {
 		canvas: {
 			width: 640,
@@ -858,30 +963,28 @@ var PaxelRenderer = class {
 		this.canvas = canvas;
 		this.config = config;
 		this.inited = false;
-		this.loopSystem = LoopSystem.instance;
-		this.forceSystem = ForceSystem.instance;
-		this.collisionSystem = CollisionSystem.instance;
-		this.lastTime = 0;
-		this.accumulator = 0;
-		this.maxFPS = 30;
-		this.targetFPS = 15;
-		this.running = false;
 		this.defaultDrawColor = "#000000";
+		this.layersController = new LayersController();
+		this.simulation = new Simulation({
+			layers: this.layersController,
+			canvas: this.canvas,
+			onFrame: () => this.draw()
+		}, this.config.simulation);
 		if (this.config.init) this.init();
 	}
 	init() {
 		if (this.inited) {
-			console.warn("Paxel Renderer yet inited!");
+			warn("Paxel Renderer yet inited!");
 			return;
 		}
 		this.setCanvas();
 		this.graphicsApi = new WebGlCanvasApi(this.canvas, { canExport: this.config.canExport });
 		if (this.graphicsApi.inited) {
-			this.layersController = new LayersController();
 			const gridOptions = this.getGridOptions();
 			this.gridController = new GridController(gridOptions);
-			const defaultLayer = this.config.defaultLayer;
-			this.addLayer(defaultLayer);
+			const firstLayer = this.layersController.getByIndex(0);
+			if (firstLayer) this.gridController.setLayer(firstLayer);
+			this.addLayer(this.config.defaultLayer);
 			if (this.config?.defaultColor) this.defaultDrawColor = this.config.defaultColor;
 			this.inited = true;
 		}
@@ -948,26 +1051,26 @@ var PaxelRenderer = class {
 	* @param force vector representing x and y units on grid per step
 	*/
 	createForce(name, forceVector) {
-		this.forceSystem.upsertForce(name, forceVector);
+		this.simulation.forceSystem.upsertForce(name, forceVector);
 	}
 	removeForce(name) {
-		this.forceSystem.removeForce(name);
+		this.simulation.forceSystem.removeForce(name);
 	}
 	applyForce(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply force to layer: ", layerName);
+			error("Cannot apply force to layer: ", layerName);
 			return;
 		}
-		this.forceSystem.apply(layer, apply);
+		this.simulation.forceSystem.apply(layer, apply);
 	}
 	setForceOnLayer(layerName, forceName) {
 		const layer = this.layersController.getByName(layerName);
-		if (layer) this.forceSystem.addForceToLayer(layer, forceName);
+		if (layer) this.simulation.forceSystem.addForceToLayer(layer, forceName);
 	}
 	removeForceFromLayer(layerName, forceName) {
 		const layer = this.layersController.getByName(layerName);
-		if (layer) this.forceSystem.removeForceFromLayer(layer, forceName);
+		if (layer) this.simulation.forceSystem.removeForceFromLayer(layer, forceName);
 	}
 	/**
 	* Set the time duration before simulation loops in seconds
@@ -976,23 +1079,23 @@ var PaxelRenderer = class {
 	*/
 	setLoopDuration(loopTime) {
 		const loopMs = loopTime * 1e3;
-		this.loopSystem.setLoopAfter(loopMs);
+		this.simulation.loopSystem.setLoopAfter(loopMs);
 	}
 	applyLoop(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply loop to layer: ", layerName);
+			error("Cannot apply loop to layer: ", layerName);
 			return;
 		}
-		this.loopSystem.apply(layer, apply);
+		this.simulation.loopSystem.apply(layer, apply);
 	}
 	applyCollision(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply loop to layer: ", layerName);
+			error("Cannot apply collision to layer: ", layerName);
 			return;
 		}
-		this.collisionSystem.apply(layer, apply);
+		this.simulation.collisionSystem.apply(layer, apply);
 	}
 	addLayer(name, addLayerConfig = {
 		force: true,
@@ -1000,27 +1103,31 @@ var PaxelRenderer = class {
 		collision: true
 	}) {
 		if (!name) {
-			console.warn("Cannot add layer with invalid name: ", name);
+			warn("Cannot add layer with invalid name: ", name);
 			return;
 		}
 		if (!!this.layersController.getByName(name)) {
-			console.warn("Cannot add layer with name of existing layer: ", name);
+			warn("Cannot add layer with name of existing layer: ", name);
 			return;
 		}
 		const layer = this.layersController.create(name);
-		if (this.gridController.getLayer() === void 0) {
-			const layer$1 = this.layersController.getByIndex(0);
-			this.gridController.setLayer(layer$1);
-		}
+		if (this.gridController?.getLayer() === void 0) this.gridController?.setLayer(this.layersController.getByIndex(0));
 		const { force, loop, collision } = addLayerConfig;
-		if (force !== void 0) this.applyForce(layer.name, force);
-		if (loop !== void 0) this.applyLoop(layer.name, loop);
-		if (collision !== void 0) this.applyCollision(layer.name, collision);
+		if (force !== void 0) this.simulation.forceSystem.apply(layer, force);
+		if (loop !== void 0) this.simulation.loopSystem.apply(layer, loop);
+		if (collision !== void 0) this.simulation.collisionSystem.apply(layer, collision);
 		return name;
 	}
 	removeLayerByName(name) {
+		const layer = this.layersController.getByName(name);
 		const removed = this.layersController.drop(name);
-		if (removed >= 0) this.draw();
+		if (removed < 0 || !layer) return removed;
+		this.simulation.forgetLayer(layer);
+		if (this.gridController && this.gridController.getLayer() === layer) {
+			const nextLayer = this.layersController.getByIndex(0);
+			if (nextLayer) this.gridController.setLayer(nextLayer);
+		}
+		this.draw();
 		return removed;
 	}
 	getActiveLayer() {
@@ -1036,7 +1143,7 @@ var PaxelRenderer = class {
 	}
 	setLayerCollision(name, collisionOptions) {
 		const layer = this.layersController.getByName(name);
-		if (layer) this.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
+		if (layer) this.simulation.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
 	}
 	getLayers() {
 		return this.layersController.list();
@@ -1053,84 +1160,19 @@ var PaxelRenderer = class {
 		this.draw();
 	}
 	setFPS(fps) {
-		if (fps > this.maxFPS) {
-			console.warn("The max fps limit is set to", this.maxFPS);
-			return;
-		}
-		this.targetFPS = fps;
+		this.simulation.setFPS(fps);
 	}
 	start() {
-		if (this.isRunning) return;
-		this.running = true;
-		this.lastTime = performance.now();
-		this.loopSystem.init();
-		this.loop();
+		this.simulation.start();
 	}
 	reset() {
-		this.loopSystem.reset();
-		this.layersController.getParticles().forEach((particle) => {
-			particle.restoreOriginalPosition();
-			particle.setFreeze(false);
-		});
-		if (!this.isRunning) this.draw();
+		this.simulation.reset();
 	}
 	stop() {
-		if (!this.isRunning) return;
-		this.running = false;
-		if (this.loopFrameId) {
-			cancelAnimationFrame(this.loopFrameId);
-			this.loopFrameId = null;
-		}
-	}
-	loop(now) {
-		if (!this.isRunning) return;
-		const currentTime = now ?? performance.now();
-		const deltaTime = currentTime - this.lastTime;
-		this.lastTime = currentTime;
-		this.accumulator += Math.min(deltaTime, 200);
-		if (this.accumulator >= this.frameDuration) {
-			const layers = this.layersController.getAll();
-			this.loopSystem.update(this.accumulator);
-			for (const layer of layers) {
-				if (!layer.visible) continue;
-				const { particles } = layer;
-				const isForceEnabled = this.forceSystem.isRegistered(layer);
-				const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
-				for (const particle of particles) {
-					if (particle.isFreezed) continue;
-					let updatePos = { ...particle.position };
-					if (isForceEnabled) {
-						const totalLayerForce = this.forceSystem.getLayerForcesResult(layer);
-						updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
-					}
-					if (isCollisionEnabled) {
-						const collisionOptions = this.collisionSystem.getLayerCollisionOptions(layer);
-						if (collisionOptions?.stopOnBounds) {
-							if (this.collisionSystem.checkBoundsCollision(this.canvas, layer, particle, updatePos)) {
-								this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
-								continue;
-							}
-						}
-						let isParticleCollision = false;
-						const collidersLayers = this.collisionSystem.getLayerColliders(layer);
-						const collidersParticles = this.layersController.getParticles({ includeLayers: collidersLayers });
-						for (const colliderParticle of collidersParticles) {
-							if (particle.id === colliderParticle.id) continue;
-							isParticleCollision = this.collisionSystem.checkParticleCollision(layer, particle, updatePos, colliderParticle);
-							if (isParticleCollision) break;
-						}
-						if (isParticleCollision) continue;
-					}
-					particle.setPosition(updatePos.x, updatePos.y);
-				}
-			}
-			this.loopSystem.checkLoop();
-			this.accumulator = 0;
-		}
-		this.draw();
-		if (this.isRunning) this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
+		this.simulation.stop();
 	}
 	draw() {
+		if (!this.graphicsApi) return;
 		this.graphicsApi.draw(this.getGridOptions(), this.layersController.getParticles());
 	}
 	getCellSize() {
@@ -1145,5 +1187,4 @@ var PaxelRenderer = class {
 	}
 };
 
-//#endregion
 export { PaxelRenderer };

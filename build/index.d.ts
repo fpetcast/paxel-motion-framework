@@ -1,4 +1,102 @@
-//#region src/interfaces/renderer.d.ts
+interface MotionVector2 {
+  x: number;
+  y: number;
+}
+declare class PaxelParticle {
+  private _id;
+  get id(): string;
+  private width;
+  private height;
+  get size(): MotionVector2;
+  private color;
+  private _originalPosition;
+  private _freezed;
+  get isFreezed(): boolean;
+  private _visible;
+  get visible(): boolean;
+  private _position;
+  get position(): MotionVector2;
+  private _velocity;
+  get velocity(): MotionVector2;
+  constructor(data: {
+    position: MotionVector2;
+    width: number;
+    height: number;
+    color?: string;
+  });
+  setPosition(x: number, y: number): void;
+  getColor(): string;
+  getParsedColor(): Float32Array<ArrayBufferLike>;
+  setColor(color: string): void;
+  restoreOriginalPosition(): MotionVector2;
+  setFreeze(freeze: boolean): void;
+  setVisible(visible: boolean): void;
+  private getUuid;
+}
+type IMotionParticle = InstanceType<typeof PaxelParticle>;
+interface ILayer {
+  _id: string;
+  name: string;
+  particles: IMotionParticle[];
+  lookup: Map<string, number>;
+  visible: boolean;
+}
+interface ILayerParams {
+  name: string;
+  particles: IMotionParticle[];
+  visible: boolean;
+}
+interface IAddLayerConfig {
+  force?: boolean;
+  loop?: boolean;
+  collision?: boolean;
+}
+declare class Layer implements ILayer {
+  _id: string;
+  name: string;
+  particles: PaxelParticle[];
+  lookup: Map<string, number>;
+  visible: boolean;
+  constructor(params: ILayerParams);
+  private getUuid;
+}
+interface LayerCollisionOptions {
+  colliders?: string[];
+  stopOnBounds?: boolean;
+  destroyOnCollision?: boolean;
+  loopOnCollision?: boolean;
+}
+/** Options accepted by the loop system at construction. */
+interface LoopSystemOptions {
+  loopAfterMs?: number;
+}
+/** Reserved for Phase 2 CPU companions; empty today. */
+interface ForceSystemOptions {}
+/** System-level collision options; per-layer options stay in the public API. */
+interface CollisionSystemOptions {}
+/**
+ * Narrow view of the layer container owned by the renderer.
+ * The simulation never imports controllers, only this contract.
+ */
+interface LayersSource {
+  getAll(): Layer[];
+  getParticles(filter?: {
+    excludeLayers?: string[];
+    includeLayers?: string[];
+  }): IMotionParticle[];
+}
+interface SimulationContext {
+  layers: LayersSource;
+  canvas: HTMLCanvasElement;
+  onFrame: () => void;
+}
+interface SimulationConfig {
+  targetFPS?: number;
+  maxFPS?: number;
+  loop?: LoopSystemOptions;
+  force?: ForceSystemOptions;
+  collision?: CollisionSystemOptions;
+}
 type UpdatePaxelRendererConfig = Partial<Pick<PaxelRendererConfig, "canvas" | "grid" | "canExport">>;
 interface PaxelRendererConfig {
   init: boolean;
@@ -13,63 +111,25 @@ interface PaxelRendererConfig {
   };
   defaultLayer: string;
   defaultColor?: string;
+  simulation?: SimulationConfig;
 }
-declare const MOTION_RENDERER_MODES: readonly ["static", "motion"];
-type PaxelRendererMode = typeof MOTION_RENDERER_MODES[number];
-//#endregion
-//#region src/interfaces/particle.d.ts
-interface MotionVector2 {
-  x: number;
-  y: number;
-}
-//#endregion
-//#region src/interfaces/layers.d.ts
-interface IAddLayerConfig {
-  force?: boolean;
-  loop?: boolean;
-  collision?: boolean;
-}
-//#endregion
-//#region src/interfaces/systems.d.ts
-interface LayerCollisionOptions {
-  colliders?: string[];
-  stopOnBounds?: boolean;
-  destroyOnCollision?: boolean;
-  loopOnCollision?: boolean;
-}
-//#endregion
-//#region src/renderer/index.d.ts
 declare class PaxelRenderer {
   private canvas;
   private config;
   private inited;
   /**
    * CONTROLLERS
-  */
+   */
   private gridController;
   private layersController;
   /**
    * GRAPHICS API
-  */
+   */
   private graphicsApi;
   /**
-   * SYSTEMS
-  */
-  private loopSystem;
-  private forceSystem;
-  private collisionSystem;
-  /**
-  * MOTION
-  */
-  private lastTime;
-  private accumulator;
-  private loopFrameId;
-  private maxFPS;
-  private get minFrameDuration();
-  private targetFPS;
-  private get frameDuration();
-  private running;
-  private get isRunning();
+   * SIMULATION
+   */
+  private simulation;
   private defaultDrawColor;
   constructor(canvas: HTMLCanvasElement, config?: PaxelRendererConfig);
   init(): void;
@@ -113,10 +173,8 @@ declare class PaxelRenderer {
   start(): void;
   reset(): void;
   stop(): void;
-  private loop;
   draw(): void;
   private getCellSize;
   private getGridOptions;
 }
-//#endregion
-export { PaxelRenderer, PaxelRendererConfig, PaxelRendererMode, UpdatePaxelRendererConfig };
+export { type CollisionSystemOptions, type ForceSystemOptions, type LayersSource, type LoopSystemOptions, PaxelRenderer, type SimulationConfig, type SimulationContext };

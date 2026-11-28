@@ -5,7 +5,7 @@
   "main": "./build/index.js",
   "types": "./build/index.d.ts",
   "engines": {
-    "node": ">=22.21.1 <=23.11.1"
+    "node": ">=22.21.1"
   },
   "exports": {
     ".": {
@@ -16,14 +16,14 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsdown",
-    "build:prod": "tsdown --out-dir ./build",
-    "dev": "tsdown --watch",
+    "build:prod": "npm run build",
+    "dev": "tsdown --watch --out-dir ./dist",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "tsdown": "0.14.2",
+    "tsdown": "0.23.7",
     "typescript": "5.9.2",
     "vitest": "5.1.2"
   },
