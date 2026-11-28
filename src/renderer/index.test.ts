@@ -144,4 +144,13 @@ describe('PaxelRenderer shell', () => {
 
     expect(renderer.setMod('missing' as ModName)).toBe(false);
   });
+
+  it('selects a different mod before init and installs its companion slot', () => {
+    const renderer = createRenderer();
+    const companionSpy = vi.spyOn(Simulation.prototype, 'setModCompanion');
+
+    expect(renderer.setMod('palette', { preset: 'cga' })).toBe(true);
+
+    expect(companionSpy).toHaveBeenCalledWith(null);
+  });
 });

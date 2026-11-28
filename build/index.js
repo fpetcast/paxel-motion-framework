@@ -454,32 +454,35 @@ function defineMod(definition) {
 	return definition;
 }
 
+// src/mods/shaders/instanced.ts
+const instancedVertex = `#version 300 es
+  layout(location=0) in vec2 a_unit;
+  layout(location=1) in vec2 a_offset;
+  layout(location=2) in vec4 a_color;
+  layout(location=3) in vec2 a_size;
+  layout(location=4) in float a_brightness;
+
+  uniform mat4 u_projection;
+  out vec4 v_color;
+  out float v_brightness;
+  out vec2 v_uv;
+
+  void main() {
+    vec2 pos = a_offset + a_unit * a_size;
+    gl_Position = u_projection * vec4(pos, 0.0, 1.0);
+    v_color = a_color;
+    v_brightness = a_brightness;
+    v_uv = a_unit;
+  }
+`.trim();
+
 // src/mods/plain/shaders.ts
 /**
 * Baseline mod shader. It preserves the pre-mod look while using the
 * Phase 2 instance contract: per-particle size and brightness.
 */
 const plainShader = {
-	vertex: `#version 300 es
-    layout(location=0) in vec2 a_unit;
-    layout(location=1) in vec2 a_offset;
-    layout(location=2) in vec4 a_color;
-    layout(location=3) in vec2 a_size;
-    layout(location=4) in float a_brightness;
-
-    uniform mat4 u_projection;
-    out vec4 v_color;
-    out float v_brightness;
-    out vec2 v_uv;
-
-    void main() {
-      vec2 pos = a_offset + a_unit * a_size;
-      gl_Position = u_projection * vec4(pos, 0.0, 1.0);
-      v_color = a_color;
-      v_brightness = a_brightness;
-      v_uv = a_unit;
-    }
-  `.trim(),
+	vertex: instancedVertex,
 	fragment: `#version 300 es
     precision mediump float;
 
@@ -1132,8 +1135,237 @@ var Simulation = class {
 	}
 };
 
+// src/mods/palette/palettes.ts
+const GAMEBOY = [
+	"#0f380f",
+	"#306230",
+	"#8bac0f",
+	"#9bbc0f"
+];
+const PICO8 = [
+	"#000000",
+	"#1d2b53",
+	"#7e2553",
+	"#008751",
+	"#ab5236",
+	"#5f574f",
+	"#c2c3c7",
+	"#fff1e8",
+	"#ff004d",
+	"#ffa300",
+	"#ffec27",
+	"#00e436",
+	"#29adff",
+	"#83769c",
+	"#ff77a8",
+	"#ffccaa"
+];
+const CGA = [
+	"#000000",
+	"#0000aa",
+	"#00aa00",
+	"#00aaaa",
+	"#aa0000",
+	"#aa00aa",
+	"#aa5500",
+	"#aaaaaa",
+	"#555555",
+	"#5555ff",
+	"#55ff55",
+	"#55ffff",
+	"#ff5555",
+	"#ff55ff",
+	"#ffff55",
+	"#ffffff"
+];
+const MONO = ["#000000", "#ffffff"];
+const PALETTES = {
+	gameboy: GAMEBOY,
+	pico8: PICO8,
+	cga: CGA,
+	mono: MONO
+};
+
+// src/mods/options.ts
+function numberOption(value, fallback, min, max, name) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} must be a finite number`);
+	return Math.min(max, Math.max(min, value));
+}
+
+// src/mods/palette/options.ts
+const PRESETS = [
+	"gameboy",
+	"pico8",
+	"cga",
+	"mono"
+];
+const HEX_COLOR = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const RGB_COLOR = /^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/;
+function isColor(value) {
+	return typeof value === "string" && (HEX_COLOR.test(value.trim()) || RGB_COLOR.test(value.trim()));
+}
+function normalizePaletteOptions(input) {
+	const preset = input.preset ?? "pico8";
+	if (!PRESETS.includes(preset)) throw new Error(`unknown palette preset: ${String(preset)}`);
+	const dithering = numberOption(input.dithering, .5, 0, 1, "dithering");
+	let colors;
+	if (input.colors !== void 0) {
+		if (!Array.isArray(input.colors)) throw new Error("colors must be an array");
+		if (input.colors.length < 1 || input.colors.length > 16) throw new Error(`colors must contain 1 to ${16} entries`);
+		colors = input.colors.map((color) => {
+			if (!isColor(color)) throw new Error(`invalid palette color: ${String(color)}`);
+			return color.trim();
+		});
+	}
+	return {
+		preset,
+		dithering,
+		...colors ? { colors } : {}
+	};
+}
+
+// src/mods/palette/index.ts
+const PALETTE_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision highp float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform vec4 u_palette[${16}];
+    uniform float u_palette_size;
+    uniform float u_dithering;
+
+    out vec4 outColor;
+
+    float bayer4(vec2 position) {
+      int x = int(mod(position.x, 4.0));
+      int y = int(mod(position.y, 4.0));
+      float matrix[16] = float[16](
+         0.0,  8.0,  2.0, 10.0,
+        12.0,  4.0, 14.0,  6.0,
+         3.0, 11.0,  1.0,  9.0,
+        15.0,  7.0, 13.0,  5.0
+      );
+      return matrix[x + y * 4] / 16.0;
+    }
+
+    void main() {
+      float offset = (bayer4(gl_FragCoord.xy) - 0.5) * u_dithering * 0.12;
+      vec3 target = clamp(v_color.rgb + offset, 0.0, 1.0);
+      vec3 best = u_palette[0].rgb;
+      float bestDistance = 1e9;
+
+      for (int i = 0; i < ${16}; i++) {
+        if (float(i) >= u_palette_size) {
+          break;
+        }
+
+        vec3 candidate = u_palette[i].rgb;
+        vec3 delta = target - candidate;
+        float distance = dot(delta, delta);
+
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = candidate;
+        }
+      }
+
+      outColor = vec4(best, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const paletteMod = defineMod({
+	name: "palette",
+	defaultOptions: {
+		preset: "pico8",
+		dithering: .5
+	},
+	shaders: PALETTE_SHADER,
+	normalizeOptions: normalizePaletteOptions,
+	uniforms: (options) => {
+		const colors = options.colors ?? PALETTES[options.preset];
+		const paletteData = new Float32Array(16 * 4);
+		colors.forEach((color, index) => {
+			paletteData.set(parseColorRGBA(color), index * 4);
+		});
+		return [
+			{
+				name: "u_palette[0]",
+				type: "4fv",
+				value: paletteData
+			},
+			{
+				name: "u_palette_size",
+				type: "1f",
+				value: colors.length
+			},
+			{
+				name: "u_dithering",
+				type: "1f",
+				value: options.dithering
+			}
+		];
+	}
+});
+
+// src/mods/lcd/options.ts
+function normalizeLcdOptions(input) {
+	return { gap: numberOption(input.gap, .18, 0, .45, "gap") };
+}
+
+// src/mods/lcd/index.ts
+const LCD_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform float u_gap;
+
+    out vec4 outColor;
+
+    void main() {
+      float column = floor(v_uv.x * 3.0);
+      float local = fract(v_uv.x * 3.0);
+      float gap = clamp(u_gap, 0.0, 0.45) * 0.5;
+      float inside = step(gap, local) * step(local, 1.0 - gap);
+
+      vec3 mask = vec3(
+        step(0.5, column) * step(column, 1.5),
+        step(1.5, column) * step(column, 2.5),
+        step(2.5, column)
+      );
+
+      vec3 rgb = v_color.rgb * mask * inside;
+      outColor = vec4(rgb, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const lcdMod = defineMod({
+	name: "lcd",
+	defaultOptions: { gap: .18 },
+	shaders: LCD_SHADER,
+	normalizeOptions: normalizeLcdOptions,
+	uniforms: (options) => [{
+		name: "u_gap",
+		type: "1f",
+		value: options.gap
+	}]
+});
+
 // src/mods/registry.ts
-const BUILTIN_MODS = [plainMod];
+const BUILTIN_MODS = [
+	plainMod,
+	paletteMod,
+	lcdMod
+];
 var ModRegistry = class {
 	constructor(definitions = BUILTIN_MODS) {
 		this.definitions = /* @__PURE__ */ new Map();

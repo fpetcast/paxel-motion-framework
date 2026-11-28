@@ -1,8 +1,14 @@
 import type { ModName } from "../interfaces/mods";
 import type { ModDefinition } from "./definition";
 import { plainMod } from "./plain";
+import { paletteMod } from "./palette";
+import { lcdMod } from "./lcd";
 
-const BUILTIN_MODS: readonly ModDefinition[] = [plainMod];
+const BUILTIN_MODS: readonly ModDefinition[] = [
+  plainMod,
+  paletteMod,
+  lcdMod,
+];
 
 class ModRegistry {
   private definitions = new Map<string, ModDefinition>();
