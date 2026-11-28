@@ -135,6 +135,9 @@ var PaxelParticle = class {
 	get visible() {
 		return this._visible;
 	}
+	get brightness() {
+		return this._brightness;
+	}
 	get position() {
 		return this._position;
 	}
@@ -145,6 +148,8 @@ var PaxelParticle = class {
 		this.color = "#ffffff";
 		this._freezed = false;
 		this._visible = true;
+		this._brightness = 1;
+		this._originalBrightness = 1;
 		this._velocity = {
 			x: 0,
 			y: 0
@@ -155,12 +160,20 @@ var PaxelParticle = class {
 		this.width = data.width;
 		this.height = data.height;
 		if (data?.color) this.color = data.color;
+		if (data.brightness !== void 0) {
+			this.setBrightness(data.brightness);
+			this._originalBrightness = this._brightness;
+		}
 	}
 	setPosition(x, y) {
 		this._position = {
 			x,
 			y
 		};
+	}
+	setSize(width, height) {
+		this.width = width;
+		this.height = height;
 	}
 	getColor() {
 		return this.color;
@@ -180,6 +193,14 @@ var PaxelParticle = class {
 	}
 	setVisible(visible) {
 		this._visible = visible;
+	}
+	setBrightness(value) {
+		if (!Number.isFinite(value)) return;
+		this._brightness = Math.min(1, Math.max(0, value));
+	}
+	restoreOriginalBrightness() {
+		this._brightness = this._originalBrightness;
+		return this._brightness;
 	}
 	getUuid() {
 		return `${Date.now().toString(36) + Math.random().toString(36).slice(2, 7)}`;
@@ -387,6 +408,13 @@ var LayersController = class {
 			layer.particles = [];
 		});
 	}
+	resizeParticles(width, height) {
+		this.layers.forEach((layer) => {
+			layer.particles.forEach((particle) => {
+				particle.setSize(width, height);
+			});
+		});
+	}
 	clear(name) {
 		const layer = this.getByName(name);
 		if (layer) {
@@ -422,34 +450,76 @@ var LayersController = class {
 	}
 };
 
-// src/shaders/instanced-pixels/index.ts
-function shaders() {
+// src/mods/plain/shaders.ts
+/**
+* Baseline mod shader. It preserves the pre-mod look while using the
+* Phase 2 instance contract: per-particle size and brightness.
+*/
+const plainShader = {
+	vertex: `#version 300 es
+    layout(location=0) in vec2 a_unit;
+    layout(location=1) in vec2 a_offset;
+    layout(location=2) in vec4 a_color;
+    layout(location=3) in vec2 a_size;
+    layout(location=4) in float a_brightness;
+
+    uniform mat4 u_projection;
+    out vec4 v_color;
+    out float v_brightness;
+    out vec2 v_uv;
+
+    void main() {
+      vec2 pos = a_offset + a_unit * a_size;
+      gl_Position = u_projection * vec4(pos, 0.0, 1.0);
+      v_color = a_color;
+      v_brightness = a_brightness;
+      v_uv = a_unit;
+    }
+  `.trim(),
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    out vec4 outColor;
+
+    void main() {
+      outColor = v_color * v_brightness;
+    }
+  `.trim()
+};
+
+// src/renderer/graphics-api/instance-data.ts
+/**
+* Packs particles into the GPU instance contract:
+* position vec2, color vec4, size vec2, brightness float.
+*/
+function createInstanceData(particles) {
+	const count = particles.length;
+	const positions = new Float32Array(count * 2);
+	const colors = new Float32Array(count * 4);
+	const sizes = new Float32Array(count * 2);
+	const brightnesses = new Float32Array(count);
+	for (let i = 0; i < count; i += 1) {
+		const particle = particles[i];
+		const color = particle.getParsedColor();
+		positions[i * 2] = particle.position.x;
+		positions[i * 2 + 1] = particle.position.y;
+		colors[i * 4] = color[0];
+		colors[i * 4 + 1] = color[1];
+		colors[i * 4 + 2] = color[2];
+		colors[i * 4 + 3] = color[3];
+		sizes[i * 2] = particle.size.x;
+		sizes[i * 2 + 1] = particle.size.y;
+		brightnesses[i] = particle.brightness;
+	}
 	return {
-		fragment: `#version 300 es
-      precision mediump float;
-
-      in vec4 v_color;
-      out vec4 outColor;
-
-      void main() {
-        outColor = v_color;
-      }
-    `.trim(),
-		vertex: `#version 300 es
-      layout(location=0) in vec2 a_unit;
-      layout(location=1) in vec2 a_offset;
-      layout(location=2) in vec4 a_color;
-
-      uniform mat4 u_projection;
-      uniform float u_size;
-      out vec4 v_color;
-
-      void main() {
-        vec2 pos = a_unit * u_size + a_offset;
-        gl_Position = u_projection * vec4(pos, 0.0, 1.0);
-        v_color = a_color;
-      }
-    `.trim()
+		positions,
+		colors,
+		sizes,
+		brightnesses
 	};
 }
 
@@ -467,7 +537,7 @@ var WebGlCanvasApi = class {
 		this.backgroundColor = "";
 		this.canExport = this.options.canExport;
 		this.initWebGlContext();
-		const { fragment, vertex } = shaders();
+		const { fragment, vertex } = plainShader;
 		this.renderPixelProgram = createGraphicProgram(this.gl, {
 			vertex,
 			fragment
@@ -484,27 +554,20 @@ var WebGlCanvasApi = class {
 			gl.clearColor(r, g, b, a);
 		}
 		gl.clear(gl.COLOR_BUFFER_BIT);
-		const posData = new Float32Array(cells.length * 2);
-		const colData = new Float32Array(cells.length * 16);
-		for (let i = 0; i < cells.length; i++) {
-			const cell = cells[i];
-			posData[i * 2] = cell.position.x;
-			posData[i * 2 + 1] = cell.position.y;
-			const color = cell.getParsedColor();
-			colData[i * 4] = color[0];
-			colData[i * 4 + 1] = color[1];
-			colData[i * 4 + 2] = color[2];
-			colData[i * 4 + 3] = color[3];
-		}
+		const { positions, colors, sizes, brightnesses } = createInstanceData(cells);
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
-		gl.bufferData(gl.ARRAY_BUFFER, posData, gl.DYNAMIC_DRAW);
+		gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
-		gl.bufferData(gl.ARRAY_BUFFER, colData, gl.DYNAMIC_DRAW);
+		gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.DYNAMIC_DRAW);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, brightnesses, gl.DYNAMIC_DRAW);
 		gl.useProgram(this.renderPixelProgram);
-		const { cellSize, rows } = gridOptions;
-		gl.uniform1f(this.uCellSize, cellSize);
-		const gridSize = cellSize * rows;
-		const orthoMatrix = this.getOrtographicMatrix(gridSize);
+		const { cellSize, rows, columns } = gridOptions;
+		const gridWidth = cellSize * columns;
+		const gridHeight = cellSize * rows;
+		const orthoMatrix = this.getOrtographicMatrix(gridWidth, gridHeight);
 		this.gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
 		gl.bindVertexArray(this.vao);
 		gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, cells.length);
@@ -524,8 +587,8 @@ var WebGlCanvasApi = class {
 		this.gl.clear(this.gl.COLOR_BUFFER_BIT);
 		this.resize();
 	}
-	getOrtographicMatrix(gridSize) {
-		return createOrthoMatrix(0, gridSize, gridSize, 0);
+	getOrtographicMatrix(width, height) {
+		return createOrthoMatrix(0, width, height, 0);
 	}
 	createBuffers() {
 		if (!this.renderPixelProgram) return;
@@ -533,7 +596,8 @@ var WebGlCanvasApi = class {
 		this.quadVBO = this.gl.createBuffer();
 		this.posVBO = this.gl.createBuffer();
 		this.colVBO = this.gl.createBuffer();
-		this.uCellSize = this.gl.getUniformLocation(this.renderPixelProgram, "u_size");
+		this.sizeVBO = this.gl.createBuffer();
+		this.brightnessVBO = this.gl.createBuffer();
 		this.uProjectionMatrix = this.gl.getUniformLocation(this.renderPixelProgram, "u_projection");
 	}
 	bindBuffers() {
@@ -565,6 +629,14 @@ var WebGlCanvasApi = class {
 		gl.enableVertexAttribArray(2);
 		gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
 		gl.vertexAttribDivisor(2, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+		gl.enableVertexAttribArray(3);
+		gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(3, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+		gl.enableVertexAttribArray(4);
+		gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(4, 1);
 		gl.bindVertexArray(null);
 	}
 };
@@ -874,6 +946,7 @@ var Simulation = class {
 		this.context.layers.getAll().forEach((layer) => {
 			layer.particles.forEach((particle) => {
 				particle.restoreOriginalPosition();
+				particle.restoreOriginalBrightness();
 				particle.setFreeze(false);
 				particle.setVisible(true);
 			});
@@ -1017,6 +1090,8 @@ var PaxelRenderer = class {
 			this.config.grid = config.grid;
 			const gridOptions = this.getGridOptions();
 			this.gridController.setGridOptions(gridOptions);
+			this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
+			this.draw();
 		}
 		if (config.canExport !== void 0) {
 			this.config.canExport = config.canExport;
@@ -1176,7 +1251,7 @@ var PaxelRenderer = class {
 		this.graphicsApi.draw(this.getGridOptions(), this.layersController.getParticles());
 	}
 	getCellSize() {
-		return Math.floor(this.canvas.width / this.config.grid.rows);
+		return Math.floor(this.canvas.width / this.config.grid.columns);
 	}
 	getGridOptions() {
 		return {

@@ -140,6 +140,8 @@ class PaxelRenderer {
       this.config.grid = config.grid;
       const gridOptions: GridOptions = this.getGridOptions();
       this.gridController.setGridOptions(gridOptions);
+      this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
+      this.draw();
     }
 
     if (config.canExport !== undefined) {
@@ -433,7 +435,7 @@ class PaxelRenderer {
 
   //#region UTILS
   private getCellSize() {
-    return Math.floor(this.canvas.width / this.config.grid.rows);
+    return Math.floor(this.canvas.width / this.config.grid.columns);
   }
 
   private getGridOptions() {

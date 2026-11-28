@@ -83,6 +83,20 @@ describe('LayersController', () => {
     expect(controller.getParticles({ excludeLayers: ['first'] })).toHaveLength(1);
   });
 
+  it('resizes every particle on every layer', () => {
+    const controller = new LayersController();
+    const first = controller.create('first');
+    const second = controller.create('second');
+
+    first.particles.push(createParticle(0, 0, 4));
+    second.particles.push(createParticle(10, 0, 4));
+
+    controller.resizeParticles(8, 8);
+
+    expect(first.particles[0].size).toEqual({ x: 8, y: 8 });
+    expect(second.particles[0].size).toEqual({ x: 8, y: 8 });
+  });
+
   it('clears one layer and all layers', () => {
     const controller = new LayersController();
     const first = controller.create('first');

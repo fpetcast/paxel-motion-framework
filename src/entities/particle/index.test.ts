@@ -40,6 +40,32 @@ describe('PaxelParticle', () => {
     expect(particle.visible).toBe(false);
   });
 
+  it('clamps brightness and restores the original value', () => {
+    const particle = createParticle(0, 0, 10, '#ffffff', 0.4);
+
+    expect(particle.brightness).toBe(0.4);
+
+    particle.setBrightness(2);
+    expect(particle.brightness).toBe(1);
+
+    particle.setBrightness(-1);
+    expect(particle.brightness).toBe(0);
+
+    particle.setBrightness(Number.NaN);
+    expect(particle.brightness).toBe(0);
+
+    particle.restoreOriginalBrightness();
+    expect(particle.brightness).toBe(0.4);
+  });
+
+  it('updates its size', () => {
+    const particle = createParticle(0, 0, 4);
+
+    particle.setSize(8, 12);
+
+    expect(particle.size).toEqual({ x: 8, y: 12 });
+  });
+
   it('stores and parses hex and rgb colors', () => {
     const particle = createParticle(0, 0, 10, '#ff0000');
 

@@ -136,12 +136,13 @@ describe('Simulation', () => {
     const hiddenLayer = layers.create('hidden');
     hiddenLayer.visible = false;
 
-    const first = createParticle(0, 0);
+    const first = createParticle(0, 0, 10, '#ffffff', 0.6);
     const second = createParticle(5, 5);
     visibleLayer.particles.push(first);
     hiddenLayer.particles.push(second);
 
     first.setPosition(30, 40);
+    first.setBrightness(0.1);
     first.setFreeze(true);
     first.setVisible(false);
     second.setPosition(60, 70);
@@ -153,7 +154,9 @@ describe('Simulation', () => {
       expect(particle.visible).toBe(true);
     });
     expect(first.position).toEqual({ x: 0, y: 0 });
+    expect(first.brightness).toBe(0.6);
     expect(second.position).toEqual({ x: 5, y: 5 });
+    expect(second.brightness).toBe(1);
     expect(onFrame).toHaveBeenCalledTimes(1);
   });
 

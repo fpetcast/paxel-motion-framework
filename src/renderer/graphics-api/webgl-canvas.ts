@@ -1,9 +1,10 @@
 import { GraphicsApi, GraphicsApiOptions, GraphicsApiType } from "../../interfaces/graphics-api";
 import { GridOptions } from "../../interfaces/grid";
 import { PaxelParticle } from "../../entities/particle";
-import { shaders } from "../../shaders/instanced-pixels";
+import { plainShader } from "../../mods/plain/shaders";
 import { createGraphicProgram, createOrthoMatrix, parseColorRGBA, resizeCanvasToDisplaySize } from "../../utils/webgl";
 import { error } from "../../utils/log";
+import { createInstanceData } from "./instance-data";
 
 class WebGlCanvasApi implements GraphicsApi<"webgl"> {
   private gl: WebGL2RenderingContext;
@@ -12,7 +13,8 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
   private quadVBO: WebGLBuffer;
   private posVBO: WebGLBuffer;
   private colVBO: WebGLBuffer;
-  private uCellSize: WebGLUniformLocation;
+  private sizeVBO: WebGLBuffer;
+  private brightnessVBO: WebGLBuffer;
   private uProjectionMatrix: WebGLUniformLocation;
 
   public type: GraphicsApiType = "webgl";
@@ -33,7 +35,7 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
 
     this.initWebGlContext();
 
-    const { fragment, vertex } = shaders();
+    const { fragment, vertex } = plainShader;
     this.renderPixelProgram = createGraphicProgram(this.gl, {
       vertex,
       fragment
@@ -62,39 +64,29 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
 
 
     // Typed arrays for gpu
-    const posData = new Float32Array(cells.length * 2);
-    //TODO: OPTIMZE TO UNSIGNED BYTES STRUCTURE
-    const colData = new Float32Array(cells.length * (4 * 4));
-
-    for (let i = 0; i < cells.length; i++) {
-      const cell = cells[i];
-
-      posData[i * 2] = cell.position.x;
-      posData[i * 2 + 1] = cell.position.y
-
-      const color = cell.getParsedColor();
-      colData[i * 4] = color[0];
-      colData[i * 4 + 1] = color[1];
-      colData[i * 4 + 2] = color[2];
-      colData[i * 4 + 3] = color[3];
-    }
+    const { positions, colors, sizes, brightnesses } = createInstanceData(cells);
 
     // Update buffer GPU
     gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
-    gl.bufferData(gl.ARRAY_BUFFER, posData, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
-    gl.bufferData(gl.ARRAY_BUFFER, colData, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.DYNAMIC_DRAW);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, brightnesses, gl.DYNAMIC_DRAW);
 
     gl.useProgram(this.renderPixelProgram);
 
     // Set uniforms
-    // CellSize
-    const { cellSize, rows } = gridOptions;
-    gl.uniform1f(this.uCellSize, cellSize);
-    //Matrix
-    const gridSize = cellSize * rows;
-    const orthoMatrix = this.getOrtographicMatrix(gridSize);
+    // Matrix
+    const { cellSize, rows, columns } = gridOptions;
+    const gridWidth = cellSize * columns;
+    const gridHeight = cellSize * rows;
+    const orthoMatrix = this.getOrtographicMatrix(gridWidth, gridHeight);
     this.gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
 
     // Draw all instances
@@ -126,9 +118,9 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
     this.resize();
   }
 
-  private getOrtographicMatrix(gridSize: number) {
+  private getOrtographicMatrix(width: number, height: number) {
     return createOrthoMatrix(
-      0, gridSize, gridSize, 0
+      0, width, height, 0
     )
   }
 
@@ -140,8 +132,9 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
     this.quadVBO = this.gl.createBuffer()!;
     this.posVBO = this.gl.createBuffer()!;
     this.colVBO = this.gl.createBuffer()!;
+    this.sizeVBO = this.gl.createBuffer()!;
+    this.brightnessVBO = this.gl.createBuffer()!;
 
-    this.uCellSize = this.gl.getUniformLocation(this.renderPixelProgram, "u_size")!;
     this.uProjectionMatrix = this.gl.getUniformLocation(this.renderPixelProgram, "u_projection")!;
 
   }
@@ -171,6 +164,18 @@ class WebGlCanvasApi implements GraphicsApi<"webgl"> {
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(2, 1);
+
+    // Buffer sizes (per instance)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+
+    // Buffer brightness (per instance)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(4, 1);
 
     gl.bindVertexArray(null);
   }

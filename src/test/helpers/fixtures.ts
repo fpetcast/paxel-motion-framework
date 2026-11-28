@@ -6,12 +6,14 @@ export function createParticle(
   y = 0,
   size = 10,
   color = '#ffffff',
+  brightness = 1,
 ): PaxelParticle {
   return new PaxelParticle({
     position: { x, y },
     width: size,
     height: size,
     color,
+    brightness,
   });
 }
 

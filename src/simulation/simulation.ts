@@ -84,6 +84,7 @@ class Simulation {
     this.context.layers.getAll().forEach((layer) => {
       layer.particles.forEach((particle) => {
         particle.restoreOriginalPosition();
+        particle.restoreOriginalBrightness();
         particle.setFreeze(false);
         particle.setVisible(true);
       });

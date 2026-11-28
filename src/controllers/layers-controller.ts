@@ -115,6 +115,14 @@ class LayersController {
     })
   }
 
+  resizeParticles(width: number, height: number) {
+    this.layers.forEach((layer) => {
+      layer.particles.forEach((particle) => {
+        particle.setSize(width, height);
+      });
+    });
+  }
+
   clear(name: string) {
     const layer = this.getByName(name);
 

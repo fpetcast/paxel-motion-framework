@@ -14,6 +14,9 @@ declare class PaxelParticle {
   get isFreezed(): boolean;
   private _visible;
   get visible(): boolean;
+  private _brightness;
+  get brightness(): number;
+  private _originalBrightness;
   private _position;
   get position(): MotionVector2;
   private _velocity;
@@ -23,14 +26,18 @@ declare class PaxelParticle {
     width: number;
     height: number;
     color?: string;
+    brightness?: number;
   });
   setPosition(x: number, y: number): void;
+  setSize(width: number, height: number): void;
   getColor(): string;
   getParsedColor(): Float32Array<ArrayBufferLike>;
   setColor(color: string): void;
   restoreOriginalPosition(): MotionVector2;
   setFreeze(freeze: boolean): void;
   setVisible(visible: boolean): void;
+  setBrightness(value: number): void;
+  restoreOriginalBrightness(): number;
   private getUuid;
 }
 type IMotionParticle = InstanceType<typeof PaxelParticle>;
