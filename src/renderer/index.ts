@@ -8,6 +8,8 @@ import { GridOptions } from "../interfaces/grid";
 import { LayerCollisionOptions } from "../interfaces/systems";
 import { IAddLayerConfig } from "../interfaces/layers";
 import { Simulation } from "../simulation/simulation";
+import { ModSelection } from "../mods/selection";
+import type { ModName, ModOptions } from "../interfaces/mods";
 import { error, warn } from "../utils/log";
 
 class PaxelRenderer {
@@ -28,6 +30,7 @@ class PaxelRenderer {
    * SIMULATION
    */
   private simulation: Simulation;
+  private modSelection = new ModSelection();
 
   private defaultDrawColor = "#000000"
 
@@ -80,6 +83,13 @@ class PaxelRenderer {
     );
 
     if (this.graphicsApi.inited) {
+      const activeMod = this.modSelection.active;
+
+      if (!this.graphicsApi.setMod(activeMod.definition, activeMod.options)) {
+        error("Cannot apply the selected mod:", activeMod.name);
+        return;
+      }
+
       const gridOptions: GridOptions = this.getGridOptions();
       this.gridController = new GridController(gridOptions);
 
@@ -404,6 +414,39 @@ class PaxelRenderer {
     this.simulation.setFPS(fps);
   }
 
+  /**
+   * Selects a built-in mod. The previous mod stays active on invalid input or
+   * shader failure. Option updates for the active mod reuse the program.
+   */
+  setMod<K extends ModName>(name: K, options?: ModOptions<K>): boolean {
+    const selection = this.modSelection.prepare(name, options);
+
+    if (!selection) {
+      return false;
+    }
+
+    if (
+      this.graphicsApi &&
+      !this.graphicsApi.setMod(selection.definition, selection.options)
+    ) {
+      return false;
+    }
+
+    if (selection.changed) {
+      const companion = selection.definition.createCompanion
+        ? selection.definition.createCompanion(selection.options)
+        : null;
+      this.simulation.setModCompanion(companion);
+    } else {
+      this.simulation.configureModCompanion(selection.options);
+    }
+
+    this.modSelection.commit(selection);
+    this.draw();
+
+    return true;
+  }
+
   start() {
     this.simulation.start();
   }
@@ -427,7 +470,12 @@ class PaxelRenderer {
 
     this.graphicsApi.draw(
       this.getGridOptions(),
-      this.layersController.getParticles()
+      [
+        ...this.simulation.modRenderParticles,
+        ...this.layersController.getParticles(),
+      ],
+      this.simulation.playbackTimeSeconds,
+      this.modSelection.active,
     );
   }
   //#endregion

@@ -7,6 +7,7 @@ import { LoopSystem } from '../systems/loop-system';
 import { CollisionSystem } from '../systems/collision-system';
 import { createCanvas } from '../test/helpers/canvas';
 import { installFrameClock } from '../test/helpers/frame-clock';
+import type { ModName } from '../interfaces/mods';
 
 function createRenderer() {
   return new PaxelRenderer(createCanvas(64, 64), {
@@ -126,5 +127,21 @@ describe('PaxelRenderer shell', () => {
     const renderer = createRenderer();
 
     expect(() => renderer.reset()).not.toThrow();
+  });
+
+  it('selects the default mod before init and configures its companion slot', () => {
+    const renderer = createRenderer();
+    const configureSpy = vi.spyOn(Simulation.prototype, 'configureModCompanion');
+
+    expect(renderer.setMod('plain')).toBe(true);
+
+    expect(configureSpy).toHaveBeenCalledWith({});
+  });
+
+  it('rejects an unknown mod without changing the active one', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const renderer = createRenderer();
+
+    expect(renderer.setMod('missing' as ModName)).toBe(false);
   });
 });

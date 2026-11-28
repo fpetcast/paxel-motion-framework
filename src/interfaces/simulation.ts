@@ -27,3 +27,13 @@ export interface SimulationConfig {
   force?: ForceSystemOptions;
   collision?: CollisionSystemOptions;
 }
+
+/** Mod-owned CPU companion hosted by the simulation, one active at most. */
+export interface ModCompanion {
+  update(dtSeconds: number, layers: LayersSource): void;
+  configure(options: Readonly<Record<string, unknown>>): void;
+  reset(layers: LayersSource): void;
+  deactivate(layers: LayersSource): void;
+  forgetLayer(layer: Layer): void;
+  getRenderParticles(): readonly IMotionParticle[];
+}

@@ -104,6 +104,37 @@ interface SimulationConfig {
   force?: ForceSystemOptions;
   collision?: CollisionSystemOptions;
 }
+/** Built-in mod options. Public, but the registry remains internal in Phase 2. */
+type PalettePreset = "gameboy" | "pico8" | "cga" | "mono";
+type PlainModOptions = Record<string, never>;
+interface PaletteModOptions {
+  preset: PalettePreset;
+  colors?: string[];
+  dithering: number;
+}
+interface LcdModOptions {
+  gap: number;
+}
+interface CrtModOptions {
+  scanlines: number;
+  vignette: number;
+  flicker: number;
+  curvature: number;
+}
+interface PhosphorModOptions {
+  persistenceMs: number;
+  glow: number;
+  maxTrailParticles: number;
+}
+interface ModOptionsMap {
+  plain: PlainModOptions;
+  palette: PaletteModOptions;
+  lcd: LcdModOptions;
+  crt: CrtModOptions;
+  phosphor: PhosphorModOptions;
+}
+type ModName = keyof ModOptionsMap;
+type ModOptions<K extends ModName> = Partial<ModOptionsMap[K]>;
 type UpdatePaxelRendererConfig = Partial<Pick<PaxelRendererConfig, "canvas" | "grid" | "canExport">>;
 interface PaxelRendererConfig {
   init: boolean;
@@ -137,6 +168,7 @@ declare class PaxelRenderer {
    * SIMULATION
    */
   private simulation;
+  private modSelection;
   private defaultDrawColor;
   constructor(canvas: HTMLCanvasElement, config?: PaxelRendererConfig);
   init(): void;
@@ -177,6 +209,11 @@ declare class PaxelRenderer {
   clearLayer(name: string): void;
   clearAllLayers(): void;
   setFPS(fps: number): void;
+  /**
+   * Selects a built-in mod. The previous mod stays active on invalid input or
+   * shader failure. Option updates for the active mod reuse the program.
+   */
+  setMod<K extends ModName>(name: K, options?: ModOptions<K>): boolean;
   start(): void;
   reset(): void;
   stop(): void;
@@ -184,4 +221,4 @@ declare class PaxelRenderer {
   private getCellSize;
   private getGridOptions;
 }
-export { type CollisionSystemOptions, type ForceSystemOptions, type LayersSource, type LoopSystemOptions, PaxelRenderer, type SimulationConfig, type SimulationContext };
+export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PhosphorModOptions, type PlainModOptions, type SimulationConfig, type SimulationContext };

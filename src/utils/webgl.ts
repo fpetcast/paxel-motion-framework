@@ -118,7 +118,6 @@ const loadShader = (
 
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const errorMsg = `An error occurred compiling the shaders: ${gl.getShaderInfoLog(shader)}`;
-    error(errorMsg);
     gl.deleteShader(shader);
     throw new Error(errorMsg);
   }
@@ -153,7 +152,6 @@ const createGraphicProgram = (
     const errorMsg = `Unable to initialize the shader program: ${gl.getProgramInfoLog(
       shaderProgram,
     )}`;
-    error(errorMsg);
     throw new Error(errorMsg);
   }
 

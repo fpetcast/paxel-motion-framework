@@ -97,7 +97,6 @@ const loadShader = (gl, source, type) => {
 	gl.compileShader(shader);
 	if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
 		const errorMsg = `An error occurred compiling the shaders: ${gl.getShaderInfoLog(shader)}`;
-		error(errorMsg);
 		gl.deleteShader(shader);
 		throw new Error(errorMsg);
 	}
@@ -112,7 +111,6 @@ const createGraphicProgram = (gl, params) => {
 	gl.linkProgram(shaderProgram);
 	if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
 		const errorMsg = `Unable to initialize the shader program: ${gl.getProgramInfoLog(shaderProgram)}`;
-		error(errorMsg);
 		throw new Error(errorMsg);
 	}
 	return shaderProgram;
@@ -450,6 +448,12 @@ var LayersController = class {
 	}
 };
 
+// src/mods/definition.ts
+/** Erases the option type for registry storage; the typed contract is enforced here. */
+function defineMod(definition) {
+	return definition;
+}
+
 // src/mods/plain/shaders.ts
 /**
 * Baseline mod shader. It preserves the pre-mod look while using the
@@ -491,6 +495,15 @@ const plainShader = {
   `.trim()
 };
 
+// src/mods/plain/index.ts
+const plainMod = defineMod({
+	name: "plain",
+	defaultOptions: {},
+	shaders: plainShader,
+	normalizeOptions: () => ({}),
+	uniforms: () => []
+});
+
 // src/renderer/graphics-api/instance-data.ts
 /**
 * Packs particles into the GPU instance contract:
@@ -531,24 +544,59 @@ var WebGlCanvasApi = class {
 	constructor(canvas, options) {
 		this.canvas = canvas;
 		this.options = options;
+		this.renderPixelProgram = null;
+		this.uProjectionMatrix = null;
+		this.uTime = null;
+		this.uResolution = null;
+		this.modUniformLocations = /* @__PURE__ */ new Map();
 		this.type = "webgl";
 		this._inited = false;
 		this.canExport = false;
 		this.backgroundColor = "";
 		this.canExport = this.options.canExport;
 		this.initWebGlContext();
-		const { fragment, vertex } = plainShader;
-		this.renderPixelProgram = createGraphicProgram(this.gl, {
-			vertex,
-			fragment
-		});
 		this.createBuffers();
+		if (!this.setMod(plainMod, plainMod.normalizeOptions({}))) throw new Error("Cannot initialize the plain mod");
 		this.bindBuffers();
 		this._inited = true;
 	}
-	draw(gridOptions, cells) {
+	setMod(definition, options) {
+		if (this.activeDefinition?.name === definition.name) return true;
+		let program;
+		try {
+			program = createGraphicProgram(this.gl, definition.shaders);
+		} catch (cause) {
+			error("Cannot apply mod:", definition.name, cause instanceof Error ? cause.message : cause);
+			return false;
+		}
+		const previousProgram = this.renderPixelProgram;
+		const projection = this.gl.getUniformLocation(program, "u_projection");
+		const time = this.gl.getUniformLocation(program, "u_time");
+		const resolution = this.gl.getUniformLocation(program, "u_resolution");
+		const sampleFrame = {
+			timeSeconds: 0,
+			resolution: {
+				x: this.gl.drawingBufferWidth,
+				y: this.gl.drawingBufferHeight
+			}
+		};
+		const uniformLocations = /* @__PURE__ */ new Map();
+		definition.uniforms(options, sampleFrame).forEach((uniform) => {
+			const location = this.gl.getUniformLocation(program, uniform.name);
+			if (location !== null) uniformLocations.set(uniform.name, location);
+		});
+		this.renderPixelProgram = program;
+		this.uProjectionMatrix = projection;
+		this.uTime = time;
+		this.uResolution = resolution;
+		this.modUniformLocations = uniformLocations;
+		this.activeDefinition = definition;
+		if (previousProgram) this.gl.deleteProgram(previousProgram);
+		return true;
+	}
+	draw(gridOptions, cells, timeSeconds, mod) {
 		const gl = this.gl;
-		gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+		gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
 		if (this.backgroundColor) {
 			const [r, g, b, a] = parseColorRGBA(this.backgroundColor);
 			gl.clearColor(r, g, b, a);
@@ -568,14 +616,58 @@ var WebGlCanvasApi = class {
 		const gridWidth = cellSize * columns;
 		const gridHeight = cellSize * rows;
 		const orthoMatrix = this.getOrtographicMatrix(gridWidth, gridHeight);
-		this.gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
+		if (this.uProjectionMatrix !== null) gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
+		if (this.uTime !== null) gl.uniform1f(this.uTime, timeSeconds);
+		if (this.uResolution !== null) gl.uniform2f(this.uResolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
+		this.applyModUniforms(mod, timeSeconds);
+		this.applyRenderState(mod.definition);
 		gl.bindVertexArray(this.vao);
 		gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, cells.length);
 		gl.bindVertexArray(null);
 	}
 	resize() {
 		resizeCanvasToDisplaySize(this.gl.canvas);
-		this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height);
+		this.gl.viewport(0, 0, this.gl.drawingBufferWidth, this.gl.drawingBufferHeight);
+	}
+	applyModUniforms(mod, timeSeconds) {
+		const frame = {
+			timeSeconds,
+			resolution: {
+				x: this.gl.drawingBufferWidth,
+				y: this.gl.drawingBufferHeight
+			}
+		};
+		mod.definition.uniforms(mod.options, frame).forEach((uniform) => {
+			const location = this.modUniformLocations.get(uniform.name);
+			if (!location) return;
+			this.applyUniform(uniform, location);
+		});
+	}
+	applyUniform(uniform, location) {
+		const gl = this.gl;
+		switch (uniform.type) {
+			case "1f":
+				gl.uniform1f(location, uniform.value);
+				break;
+			case "2f":
+				gl.uniform2f(location, uniform.value[0], uniform.value[1]);
+				break;
+			case "3f":
+				gl.uniform3f(location, uniform.value[0], uniform.value[1], uniform.value[2]);
+				break;
+			case "4f":
+				gl.uniform4f(location, uniform.value[0], uniform.value[1], uniform.value[2], uniform.value[3]);
+				break;
+			case "4fv": gl.uniform4fv(location, uniform.value);
+		}
+	}
+	applyRenderState(definition) {
+		if (definition.blend) {
+			this.gl.enable(this.gl.BLEND);
+			this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
+			return;
+		}
+		this.gl.disable(this.gl.BLEND);
 	}
 	initWebGlContext() {
 		this.gl = this.canvas.getContext("webgl2", {
@@ -591,14 +683,12 @@ var WebGlCanvasApi = class {
 		return createOrthoMatrix(0, width, height, 0);
 	}
 	createBuffers() {
-		if (!this.renderPixelProgram) return;
 		this.vao = this.gl.createVertexArray();
 		this.quadVBO = this.gl.createBuffer();
 		this.posVBO = this.gl.createBuffer();
 		this.colVBO = this.gl.createBuffer();
 		this.sizeVBO = this.gl.createBuffer();
 		this.brightnessVBO = this.gl.createBuffer();
-		this.uProjectionMatrix = this.gl.getUniformLocation(this.renderPixelProgram, "u_projection");
 	}
 	bindBuffers() {
 		const gl = this.gl;
@@ -907,6 +997,14 @@ var Simulation = class {
 	get isRunning() {
 		return this.running;
 	}
+	/** Active playback seconds since the last reset; drives u_time. */
+	get playbackTimeSeconds() {
+		return this.elapsedMs / 1e3;
+	}
+	/** Render-only particles produced by the active mod companion. */
+	get modRenderParticles() {
+		return this.modCompanion?.getRenderParticles() ?? [];
+	}
 	get frameDuration() {
 		return 1e3 / this.targetFPS;
 	}
@@ -914,8 +1012,10 @@ var Simulation = class {
 		this.context = context;
 		this.lastTime = 0;
 		this.accumulator = 0;
+		this.elapsedMs = 0;
 		this.loopFrameId = null;
 		this.running = false;
+		this.modCompanion = null;
 		this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
 		this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
 		this.loopSystem = new LoopSystem(config.loop);
@@ -952,6 +1052,8 @@ var Simulation = class {
 			});
 		});
 		this.accumulator = 0;
+		this.elapsedMs = 0;
+		this.modCompanion?.reset(this.context.layers);
 		this.context.onFrame();
 	}
 	setFPS(fps) {
@@ -966,12 +1068,23 @@ var Simulation = class {
 		this.loopSystem.unregister(layer);
 		this.forceSystem.unregister(layer);
 		this.collisionSystem.unregister(layer);
+		this.modCompanion?.forgetLayer(layer);
+	}
+	/** Installs the active mod companion, deactivating the previous one. */
+	setModCompanion(companion) {
+		if (this.modCompanion === companion) return;
+		this.modCompanion?.deactivate(this.context.layers);
+		this.modCompanion = companion;
+	}
+	configureModCompanion(options) {
+		this.modCompanion?.configure(options);
 	}
 	loop(now) {
 		if (!this.running) return;
 		const currentTime = now ?? performance.now();
 		const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
 		this.lastTime = currentTime;
+		this.elapsedMs += dt;
 		this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
 		while (this.accumulator >= this.frameDuration) {
 			this.step(this.frameDuration);
@@ -1015,6 +1128,75 @@ var Simulation = class {
 			}
 		}
 		this.loopSystem.checkLoop();
+		this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+	}
+};
+
+// src/mods/registry.ts
+const BUILTIN_MODS = [plainMod];
+var ModRegistry = class {
+	constructor(definitions = BUILTIN_MODS) {
+		this.definitions = /* @__PURE__ */ new Map();
+		definitions.forEach((definition) => {
+			this.definitions.set(definition.name, definition);
+		});
+	}
+	get(name) {
+		return this.definitions.get(name);
+	}
+	names() {
+		return [...this.definitions.keys()];
+	}
+};
+
+// src/mods/selection.ts
+var ModSelection = class {
+	constructor(registry = new ModRegistry()) {
+		this.registry = registry;
+		const plain = this.registry.get("plain");
+		if (!plain) throw new Error("The plain mod must be registered");
+		this.activeName = "plain";
+		this.activeOptions = plain.normalizeOptions({});
+	}
+	get active() {
+		const definition = this.registry.get(this.activeName);
+		if (!definition) throw new Error(`The active mod is not registered: ${this.activeName}`);
+		return {
+			name: this.activeName,
+			definition,
+			options: this.activeOptions
+		};
+	}
+	prepare(name, partial) {
+		if (partial !== void 0 && (typeof partial !== "object" || partial === null || Array.isArray(partial))) {
+			error("Invalid options for mod:", name);
+			return;
+		}
+		const definition = this.registry.get(name);
+		if (!definition) {
+			error("Cannot find mod:", name);
+			return;
+		}
+		const base = definition.name === this.activeName ? this.activeOptions : definition.defaultOptions;
+		try {
+			const options = definition.normalizeOptions({
+				...base,
+				...partial ?? {}
+			});
+			return {
+				name: definition.name,
+				definition,
+				options,
+				changed: definition.name !== this.activeName
+			};
+		} catch (cause) {
+			error("Invalid options for mod:", name, cause instanceof Error ? cause.message : cause);
+			return;
+		}
+	}
+	commit(selection) {
+		this.activeName = selection.name;
+		this.activeOptions = selection.options;
 	}
 };
 
@@ -1036,6 +1218,7 @@ var PaxelRenderer = class {
 		this.canvas = canvas;
 		this.config = config;
 		this.inited = false;
+		this.modSelection = new ModSelection();
 		this.defaultDrawColor = "#000000";
 		this.layersController = new LayersController();
 		this.simulation = new Simulation({
@@ -1053,6 +1236,11 @@ var PaxelRenderer = class {
 		this.setCanvas();
 		this.graphicsApi = new WebGlCanvasApi(this.canvas, { canExport: this.config.canExport });
 		if (this.graphicsApi.inited) {
+			const activeMod = this.modSelection.active;
+			if (!this.graphicsApi.setMod(activeMod.definition, activeMod.options)) {
+				error("Cannot apply the selected mod:", activeMod.name);
+				return;
+			}
 			const gridOptions = this.getGridOptions();
 			this.gridController = new GridController(gridOptions);
 			const firstLayer = this.layersController.getByIndex(0);
@@ -1237,6 +1425,22 @@ var PaxelRenderer = class {
 	setFPS(fps) {
 		this.simulation.setFPS(fps);
 	}
+	/**
+	* Selects a built-in mod. The previous mod stays active on invalid input or
+	* shader failure. Option updates for the active mod reuse the program.
+	*/
+	setMod(name, options) {
+		const selection = this.modSelection.prepare(name, options);
+		if (!selection) return false;
+		if (this.graphicsApi && !this.graphicsApi.setMod(selection.definition, selection.options)) return false;
+		if (selection.changed) {
+			const companion = selection.definition.createCompanion ? selection.definition.createCompanion(selection.options) : null;
+			this.simulation.setModCompanion(companion);
+		} else this.simulation.configureModCompanion(selection.options);
+		this.modSelection.commit(selection);
+		this.draw();
+		return true;
+	}
 	start() {
 		this.simulation.start();
 	}
@@ -1248,7 +1452,7 @@ var PaxelRenderer = class {
 	}
 	draw() {
 		if (!this.graphicsApi) return;
-		this.graphicsApi.draw(this.getGridOptions(), this.layersController.getParticles());
+		this.graphicsApi.draw(this.getGridOptions(), [...this.simulation.modRenderParticles, ...this.layersController.getParticles()], this.simulation.playbackTimeSeconds, this.modSelection.active);
 	}
 	getCellSize() {
 		return Math.floor(this.canvas.width / this.config.grid.columns);

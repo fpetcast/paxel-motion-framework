@@ -1,6 +1,10 @@
 import type { ILayerInstance } from "../entities/layer";
 import type { MotionVector2 } from "../interfaces/particle";
-import { SimulationConfig, SimulationContext } from "../interfaces/simulation";
+import {
+  SimulationConfig,
+  SimulationContext,
+  type ModCompanion,
+} from "../interfaces/simulation";
 import { CollisionSystem } from "../systems/collision-system";
 import { ForceSystem } from "../systems/force-system";
 import { LoopSystem } from "../systems/loop-system";
@@ -26,11 +30,23 @@ class Simulation {
 
   private lastTime = 0;
   private accumulator = 0;
+  private elapsedMs = 0;
   private loopFrameId: number | null = null;
   private running = false;
+  private modCompanion: ModCompanion | null = null;
 
   get isRunning(): boolean {
     return this.running;
+  }
+
+  /** Active playback seconds since the last reset; drives u_time. */
+  get playbackTimeSeconds(): number {
+    return this.elapsedMs / 1000;
+  }
+
+  /** Render-only particles produced by the active mod companion. */
+  get modRenderParticles() {
+    return this.modCompanion?.getRenderParticles() ?? [];
   }
 
   private get frameDuration(): number {
@@ -91,6 +107,8 @@ class Simulation {
     });
 
     this.accumulator = 0;
+    this.elapsedMs = 0;
+    this.modCompanion?.reset(this.context.layers);
     this.context.onFrame();
   }
 
@@ -108,6 +126,21 @@ class Simulation {
     this.loopSystem.unregister(layer);
     this.forceSystem.unregister(layer);
     this.collisionSystem.unregister(layer);
+    this.modCompanion?.forgetLayer(layer);
+  }
+
+  /** Installs the active mod companion, deactivating the previous one. */
+  setModCompanion(companion: ModCompanion | null) {
+    if (this.modCompanion === companion) {
+      return;
+    }
+
+    this.modCompanion?.deactivate(this.context.layers);
+    this.modCompanion = companion;
+  }
+
+  configureModCompanion(options: Readonly<Record<string, unknown>>) {
+    this.modCompanion?.configure(options);
   }
 
   private loop(now?: number) {
@@ -119,6 +152,7 @@ class Simulation {
 
     const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
     this.lastTime = currentTime;
+    this.elapsedMs += dt;
     this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
 
     while (this.accumulator >= this.frameDuration) {
@@ -218,6 +252,7 @@ class Simulation {
     }
 
     this.loopSystem.checkLoop();
+    this.modCompanion?.update(this.frameDuration / 1000, this.context.layers);
   }
 }
 

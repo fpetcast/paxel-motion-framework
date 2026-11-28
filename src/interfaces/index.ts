@@ -9,3 +9,15 @@ export type {
   ForceSystemOptions,
   LoopSystemOptions,
 } from "./systems";
+
+export type {
+  CrtModOptions,
+  LcdModOptions,
+  ModName,
+  ModOptions,
+  ModOptionsMap,
+  PaletteModOptions,
+  PalettePreset,
+  PhosphorModOptions,
+  PlainModOptions,
+} from "./mods";

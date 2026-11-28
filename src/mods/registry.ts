@@ -1,0 +1,25 @@
+import type { ModName } from "../interfaces/mods";
+import type { ModDefinition } from "./definition";
+import { plainMod } from "./plain";
+
+const BUILTIN_MODS: readonly ModDefinition[] = [plainMod];
+
+class ModRegistry {
+  private definitions = new Map<string, ModDefinition>();
+
+  constructor(definitions: readonly ModDefinition[] = BUILTIN_MODS) {
+    definitions.forEach((definition) => {
+      this.definitions.set(definition.name, definition);
+    });
+  }
+
+  get(name: string): ModDefinition | undefined {
+    return this.definitions.get(name);
+  }
+
+  names(): ModName[] {
+    return [...this.definitions.keys()] as ModName[];
+  }
+}
+
+export { ModRegistry };
