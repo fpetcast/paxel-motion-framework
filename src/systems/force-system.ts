@@ -11,7 +11,7 @@ class ForceSystem extends SystemAbstract {
 
   init() { }
 
-  update(time: number) { };
+  update(_time: number) { };
 
   clear() {
     this.forces = [];

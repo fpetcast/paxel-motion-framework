@@ -11,7 +11,7 @@ class CollisionSystem extends SystemAbstract {
 
   init() { }
 
-  update(time: number) { };
+  update(_time: number) { };
 
   getLayerCollisionOptions(layer: ILayerInstance) {
     return this.collisionLayers.get(layer);

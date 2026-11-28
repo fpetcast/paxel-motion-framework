@@ -1,4 +1,4 @@
-import { PaxelParticle } from "../particle";
+import { PaxelParticle } from "../entities/particle";
 import { GridOptions } from "./grid";
 
 export type GraphicsApiType = "webgl"

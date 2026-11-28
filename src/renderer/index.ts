@@ -39,9 +39,6 @@ class PaxelRenderer {
   private accumulator: number = 0;
   private loopFrameId: number | null;
   private maxFPS: number = 30;
-  private get minFrameDuration(): number {
-    return 1000 / this.maxFPS;
-  }
   private targetFPS: number = 15;
   private get frameDuration(): number {
     return 1000 / this.targetFPS;
