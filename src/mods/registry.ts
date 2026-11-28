@@ -4,12 +4,14 @@ import { plainMod } from "./plain";
 import { paletteMod } from "./palette";
 import { lcdMod } from "./lcd";
 import { crtMod } from "./crt";
+import { phosphorMod } from "./phosphor";
 
 const BUILTIN_MODS: readonly ModDefinition[] = [
   plainMod,
   paletteMod,
   lcdMod,
   crtMod,
+  phosphorMod,
 ];
 
 class ModRegistry {

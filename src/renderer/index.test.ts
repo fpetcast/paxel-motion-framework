@@ -153,4 +153,20 @@ describe('PaxelRenderer shell', () => {
 
     expect(companionSpy).toHaveBeenCalledWith(null);
   });
+
+  it('installs and reconfigures the phosphor companion', () => {
+    const renderer = createRenderer();
+    const companionSpy = vi.spyOn(Simulation.prototype, 'setModCompanion');
+    const configureSpy = vi.spyOn(Simulation.prototype, 'configureModCompanion');
+
+    expect(renderer.setMod('phosphor')).toBe(true);
+    expect(companionSpy).toHaveBeenCalledWith(expect.anything());
+
+    expect(renderer.setMod('phosphor', { glow: 0.8 })).toBe(true);
+    expect(configureSpy).toHaveBeenCalledWith({
+      persistenceMs: 600,
+      glow: 0.8,
+      maxTrailParticles: 2048,
+    });
+  });
 });

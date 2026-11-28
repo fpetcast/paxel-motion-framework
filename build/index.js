@@ -1192,6 +1192,9 @@ function numberOption(value, fallback, min, max, name) {
 	if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} must be a finite number`);
 	return Math.min(max, Math.max(min, value));
 }
+function integerOption(value, fallback, min, max, name) {
+	return Math.round(numberOption(value, fallback, min, max, name));
+}
 
 // src/mods/palette/options.ts
 const PRESETS = [
@@ -1462,12 +1465,167 @@ const crtMod = defineMod({
 	]
 });
 
+// src/mods/phosphor/options.ts
+function normalizePhosphorOptions(input) {
+	return {
+		persistenceMs: numberOption(input.persistenceMs, 600, 50, 5e3, "persistenceMs"),
+		glow: numberOption(input.glow, .5, 0, 1, "glow"),
+		maxTrailParticles: integerOption(input.maxTrailParticles, 2048, 64, 16384, "maxTrailParticles")
+	};
+}
+
+// src/mods/phosphor/companion.ts
+/**
+* Phosphor keeps render-only afterimages at previous particle positions.
+* Live particles are never dimmed; only the afterimages decay.
+*/
+var PhosphorCompanion = class {
+	constructor(options) {
+		this.previous = /* @__PURE__ */ new Map();
+		this.afterimages = [];
+		this.options = options;
+	}
+	update(dtSeconds, layers) {
+		this.decayAfterimages(dtSeconds * 1e3);
+		const seen = /* @__PURE__ */ new Set();
+		layers.getAll().forEach((layer) => {
+			if (!layer.visible) return;
+			layer.particles.forEach((particle) => {
+				seen.add(particle.id);
+				this.trackParticle(layer, particle);
+			});
+		});
+		this.previous.forEach((history, id) => {
+			if (history.layer.visible && !seen.has(id)) this.previous.delete(id);
+		});
+	}
+	configure(options) {
+		this.options = normalizePhosphorOptions(options);
+	}
+	reset(_layers) {
+		this.clear();
+	}
+	deactivate(_layers) {
+		this.clear();
+	}
+	forgetLayer(layer) {
+		this.previous.forEach((history, id) => {
+			if (history.layer === layer) this.previous.delete(id);
+		});
+		this.afterimages = this.afterimages.filter((afterimage) => afterimage.layer !== layer);
+	}
+	getRenderParticles() {
+		return this.afterimages.filter((afterimage) => afterimage.layer.visible && afterimage.particle.visible).map((afterimage) => afterimage.particle);
+	}
+	trackParticle(layer, particle) {
+		const previous = this.previous.get(particle.id);
+		const current = {
+			x: particle.position.x,
+			y: particle.position.y
+		};
+		if (!previous) {
+			this.previous.set(particle.id, {
+				...current,
+				layer
+			});
+			return;
+		}
+		if (particle.isFreezed) {
+			previous.x = current.x;
+			previous.y = current.y;
+			return;
+		}
+		if (previous.x !== current.x || previous.y !== current.y) this.spawnAfterimage(layer, particle, previous.x, previous.y);
+		previous.x = current.x;
+		previous.y = current.y;
+		previous.layer = layer;
+	}
+	spawnAfterimage(layer, source, x, y) {
+		if (source.brightness <= 0) return;
+		const particle = new PaxelParticle({
+			position: {
+				x,
+				y
+			},
+			width: source.size.x,
+			height: source.size.y,
+			color: source.getColor(),
+			brightness: source.brightness
+		});
+		this.afterimages.push({
+			particle,
+			layer,
+			ageMs: 0,
+			initialBrightness: source.brightness
+		});
+		while (this.afterimages.length > this.options.maxTrailParticles) this.afterimages.shift();
+	}
+	decayAfterimages(dtMs) {
+		this.afterimages.forEach((afterimage) => {
+			afterimage.ageMs += dtMs;
+			const remaining = 1 - afterimage.ageMs / this.options.persistenceMs;
+			if (remaining <= 0) {
+				afterimage.particle.setVisible(false);
+				return;
+			}
+			afterimage.particle.setBrightness(afterimage.initialBrightness * remaining);
+		});
+		this.afterimages = this.afterimages.filter((afterimage) => afterimage.particle.visible);
+	}
+	clear() {
+		this.previous.clear();
+		this.afterimages = [];
+	}
+};
+
+// src/mods/phosphor/index.ts
+const PHOSPHOR_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform float u_glow;
+
+    out vec4 outColor;
+
+    void main() {
+      vec2 centered = v_uv * 2.0 - 1.0;
+      float falloff = 1.0 - smoothstep(0.2, 1.0, length(centered));
+      float glow = u_glow * falloff * v_brightness;
+      vec3 rgb = v_color.rgb * (v_brightness + glow * 0.8);
+      outColor = vec4(rgb, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const phosphorMod = defineMod({
+	name: "phosphor",
+	defaultOptions: {
+		persistenceMs: 600,
+		glow: .5,
+		maxTrailParticles: 2048
+	},
+	shaders: PHOSPHOR_SHADER,
+	blend: true,
+	normalizeOptions: normalizePhosphorOptions,
+	uniforms: (options) => [{
+		name: "u_glow",
+		type: "1f",
+		value: options.glow
+	}],
+	createCompanion: (options) => new PhosphorCompanion(options)
+});
+
 // src/mods/registry.ts
 const BUILTIN_MODS = [
 	plainMod,
 	paletteMod,
 	lcdMod,
-	crtMod
+	crtMod,
+	phosphorMod
 ];
 var ModRegistry = class {
 	constructor(definitions = BUILTIN_MODS) {
