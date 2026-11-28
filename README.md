@@ -38,6 +38,17 @@ The **build** folder contains the index file of the library, the minified versio
 
 ---
 
+## 🧪 Development
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm test            # Vitest, headless
+```
+
+Unit tests cover the simulation core; rendering is verified by the demos.
+
+---
+
 ## 💾 Usage
 
 ### 📋 Configuration
