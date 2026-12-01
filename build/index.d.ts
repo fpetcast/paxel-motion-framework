@@ -104,6 +104,22 @@ interface SimulationConfig {
   force?: ForceSystemOptions;
   collision?: CollisionSystemOptions;
 }
+type UpdatePaxelRendererConfig = Partial<Pick<PaxelRendererConfig, "canvas" | "grid" | "canExport">>;
+interface PaxelRendererConfig {
+  init: boolean;
+  canExport: boolean;
+  grid: {
+    rows: number;
+    columns: number;
+  };
+  canvas: {
+    width: number;
+    height: number;
+  };
+  defaultLayer: string;
+  defaultColor?: string;
+  simulation?: SimulationConfig;
+}
 /** Built-in mod options. Public, but the registry remains internal in Phase 2. */
 type PalettePreset = "gameboy" | "pico8" | "cga" | "mono";
 type PlainModOptions = Record<string, never>;
@@ -135,22 +151,6 @@ interface ModOptionsMap {
 }
 type ModName = keyof ModOptionsMap;
 type ModOptions<K extends ModName> = Partial<ModOptionsMap[K]>;
-type UpdatePaxelRendererConfig = Partial<Pick<PaxelRendererConfig, "canvas" | "grid" | "canExport">>;
-interface PaxelRendererConfig {
-  init: boolean;
-  canExport: boolean;
-  grid: {
-    rows: number;
-    columns: number;
-  };
-  canvas: {
-    width: number;
-    height: number;
-  };
-  defaultLayer: string;
-  defaultColor?: string;
-  simulation?: SimulationConfig;
-}
 declare class PaxelRenderer {
   private canvas;
   private config;
@@ -221,4 +221,4 @@ declare class PaxelRenderer {
   private getCellSize;
   private getGridOptions;
 }
-export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PhosphorModOptions, type PlainModOptions, type SimulationConfig, type SimulationContext };
+export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PaxelRendererConfig, type PhosphorModOptions, type PlainModOptions, type SimulationConfig, type SimulationContext, type UpdatePaxelRendererConfig };

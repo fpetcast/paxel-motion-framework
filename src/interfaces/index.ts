@@ -1,4 +1,9 @@
 export type {
+  PaxelRendererConfig,
+  UpdatePaxelRendererConfig,
+} from "./renderer";
+
+export type {
   LayersSource,
   SimulationConfig,
   SimulationContext,
