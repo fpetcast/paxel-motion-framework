@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paxel Motion — Mod gallery</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d0f13;
+      --panel: #171a21;
+      --line: #2a2f3a;
+      --text: #e6e9ef;
+      --muted: #9aa3b2;
+      --accent: #ffcc00;
+      --danger: #ff7b72;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    header { padding: 20px 24px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    header p { margin: 0; color: var(--muted); max-width: 1000px; }
+    code { color: var(--text); }
+    main { padding: 24px; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 18px;
+      padding: 12px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    .toolbar strong { color: var(--accent); margin-right: 4px; }
+    .clock {
+      margin-left: auto;
+      color: var(--muted);
+      min-width: 190px;
+      text-align: right;
+    }
+    button, select, input[type="text"], input[type="number"] {
+      background: #232936;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 6px 9px;
+      font: inherit;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    input[type="range"] { width: 110px; accent-color: var(--accent); }
+    input[type="color"] {
+      width: 36px;
+      height: 30px;
+      border: 1px solid var(--line);
+      background: none;
+      padding: 0;
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+      min-width: 0;
+    }
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .panel-head strong { color: var(--accent); }
+    canvas {
+      display: block;
+      width: 280px;
+      height: 280px;
+      margin: 0 auto;
+      background: #05070a;
+      image-rendering: pixelated;
+    }
+    .controls {
+      display: grid;
+      gap: 7px;
+      margin-top: 10px;
+      min-height: 44px;
+    }
+    .control {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      color: var(--muted);
+    }
+    .control label { min-width: 82px; }
+    .control output { color: var(--text); min-width: 36px; text-align: right; }
+    .log {
+      margin-top: 10px;
+      padding: 8px;
+      min-height: 38px;
+      background: #0a0c10;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .error { color: var(--danger); }
+    .features {
+      margin: 0 24px 32px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .features h2 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--accent);
+    }
+    .checks {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 8px 24px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      color: var(--muted);
+    }
+    .checks label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+    .checks input { margin-top: 3px; }
+    .checks strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Phase 2 — Mod gallery</h1>
+    <p>
+      Serve the repository root with any static HTTP server: the page imports <code>../build/index.js</code> via ESM.
+      A quick local example is <code>python3 -m http.server 8000</code>, then open
+      <code>http://localhost:8000/demos/mod-gallery.html</code>.
+    </p>
+  </header>
+
+  <main>
+    <div class="toolbar">
+      <strong>Playback</strong>
+      <button data-action="start">start all</button>
+      <button data-action="stop">stop all</button>
+      <button data-action="reset">reset all</button>
+      <label>background <input id="background" type="color" value="#05070a"></label>
+      <button data-action="background">apply</button>
+      <button data-action="resize">resize</button>
+      <div class="clock" id="clock">session time 0.00 s</div>
+    </div>
+
+    <section class="gallery" id="gallery"></section>
+  </main>
+
+  <section class="features">
+    <h2>Features to verify</h2>
+    <ul class="checks">
+      <li><label><input type="checkbox"> <span><strong>plain</strong> — same look as the pre-mod renderer, with solid cells.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>palette presets</strong> — GAMEBOY, PICO8, CGA and MONO visibly quantize the scene.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>palette custom colors</strong> — comma-separated colors replace the preset; invalid input keeps the previous palette.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>dithering</strong> — changing the slider changes the Bayer pattern without restarting playback.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>LCD</strong> — RGB subpixels and black gaps are visible inside each cell; the gap slider updates live.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>CRT</strong> — scanlines, vignette and flicker are visible; curvature deforms the image without a render pass.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>time pause</strong> — stop freezes CRT flicker and phosphor decay; start resumes without a jump.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>phosphor trails</strong> — the moving block leaves afterimages at previous positions, not a faded moving block.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>phosphor reset</strong> — reset clears trails and restores the scene and playback time.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>runtime switch</strong> — changing a panel selector swaps mod without losing layers or scene.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>live options</strong> — sliders update uniforms without recompiling and without clearing phosphor trails.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>five renderers</strong> — every panel keeps its own mod, options, time, trails and background.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>background and resize</strong> — both affect all panels and the canvas remains sharp.</span></label></li>
+    </ul>
+  </section>
+
+  <script type="module">
+    import { PaxelRenderer } from '../build/index.js';
+
+    const CANVAS_SIZE = 280;
+    const GRID = 28;
+    const MODS = ['plain', 'palette', 'lcd', 'crt', 'phosphor'];
+    const DEFAULTS = {
+      plain: {},
+      palette: { preset: 'pico8', dithering: 0.5 },
+      lcd: { gap: 0.18 },
+      crt: { scanlines: 0.35, vignette: 0.25, flicker: 0.05, curvature: 0 },
+      phosphor: { persistenceMs: 600, glow: 0.5, maxTrailParticles: 2048 },
+    };
+    const CONTROLS = {
+      plain: [],
+      palette: [
+        { key: 'preset', type: 'select', options: ['gameboy', 'pico8', 'cga', 'mono'] },
+        { key: 'dithering', type: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'colors', type: 'colors' },
+      ],
+      lcd: [
+        { key: 'gap', type: 'range', min: 0, max: 0.45, step: 0.01 },
+      ],
+      crt: [
+        { key: 'scanlines', type: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'vignette', type: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'flicker', type: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'curvature', type: 'range', min: 0, max: 0.5, step: 0.01 },
+      ],
+      phosphor: [
+        { key: 'persistenceMs', type: 'range', min: 50, max: 2000, step: 50 },
+        { key: 'glow', type: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'maxTrailParticles', type: 'range', min: 64, max: 4096, step: 64 },
+      ],
+    };
+
+    const gallery = document.getElementById('gallery');
+    const clockElement = document.getElementById('clock');
+    const panels = [];
+    let running = true;
+    let elapsedMs = 0;
+    let lastTick = performance.now();
+
+    function stamp() {
+      return new Date().toLocaleTimeString();
+    }
+
+    function createPanel(index, initialMod) {
+      const card = document.createElement('article');
+      card.className = 'panel';
+      card.innerHTML = `
+        <div class="panel-head">
+          <strong>${initialMod}</strong>
+          <select data-role="mod">
+            ${MODS.map((name) => `<option value="${name}">${name}</option>`).join('')}
+          </select>
+        </div>
+        <canvas id="mod-stage-${index}" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}"></canvas>
+        <div class="controls" data-role="controls"></div>
+        <div class="log" data-role="log">ready</div>
+      `;
+      gallery.appendChild(card);
+
+      const panel = {
+        index,
+        card,
+        canvas: card.querySelector('canvas'),
+        select: card.querySelector('[data-role="mod"]'),
+        controls: card.querySelector('[data-role="controls"]'),
+        logElement: card.querySelector('[data-role="log"]'),
+        currentMod: initialMod,
+        options: Object.fromEntries(
+          MODS.map((name) => [name, { ...DEFAULTS[name] }]),
+        ),
+        renderer: null,
+      };
+
+      panel.select.value = initialMod;
+      panel.log = (message, isError = false) => {
+        panel.logElement.textContent = `${stamp()}  ${message}`;
+        panel.logElement.classList.toggle('error', isError);
+      };
+
+      try {
+        panel.renderer = new PaxelRenderer(panel.canvas, {
+          init: true,
+          canExport: false,
+          canvas: { width: CANVAS_SIZE, height: CANVAS_SIZE },
+          grid: { rows: GRID, columns: GRID },
+          defaultLayer: 'base',
+        });
+      } catch (error) {
+        panel.log(`WebGL2 unavailable: ${error.message}`, true);
+        return panel;
+      }
+
+      if (panel.renderer.getLayers().length === 0) {
+        panel.log('WebGL2 unavailable; this panel cannot run.', true);
+        return panel;
+      }
+
+      panel.renderer.setBackgroundColor('#05070a');
+      panel.renderer.addLayer('motion', {
+        force: true,
+        loop: true,
+        collision: false,
+      });
+      panel.renderer.setLoopDuration(2);
+      panel.renderer.createForce('drift', { x: 0.35, y: 0.2 });
+      panel.renderer.setForceOnLayer('motion', 'drift');
+      panel.renderer.applyForce('motion', true);
+      panel.renderer.applyLoop('motion', true);
+
+      drawScene(panel);
+      applyMod(panel, initialMod, `${initialMod} active`);
+
+      panel.select.addEventListener('change', () => {
+        const next = panel.select.value;
+        const previous = panel.currentMod;
+
+        if (!applyMod(panel, next, `switched from ${previous}`)) {
+          panel.select.value = previous;
+        }
+      });
+
+      return panel;
+    }
+
+    function drawScene(panel) {
+      const renderer = panel.renderer;
+
+      if (!renderer) {
+        return;
+      }
+
+      renderer.clearAllLayers();
+
+      const baseColors = ['#ff3366', '#ffcc00', '#33ccff', '#55ff88', '#c77dff'];
+      baseColors.forEach((color, index) => {
+        paint(panel, 'base', 2 + index * 3, 2, 2, 2, color);
+      });
+      paint(panel, 'base', 20, 3, 4, 1, '#ffffff');
+      paint(panel, 'base', 3, 20, 1, 4, '#9aa3b2');
+
+      paint(panel, 'motion', 4, 12, 3, 3, '#ffcc00');
+
+      renderer.reset();
+    }
+
+    function paint(panel, layer, row, column, rows, columns, color) {
+      for (let r = row; r < row + rows; r += 1) {
+        for (let c = column; c < column + columns; c += 1) {
+          panel.renderer.putPixel(r, c, color, layer);
+        }
+      }
+    }
+
+    function applyMod(panel, name, message) {
+      if (!panel.renderer) {
+        return false;
+      }
+
+      const applied = panel.renderer.setMod(name, panel.options[name]);
+
+      if (!applied) {
+        panel.log(`cannot apply ${name}`, true);
+        return false;
+      }
+
+      panel.currentMod = name;
+      panel.card.querySelector('.panel-head strong').textContent = name;
+      renderControls(panel);
+      panel.log(`${message}; layers: ${panel.renderer.getLayers().join(', ')}`);
+      return true;
+    }
+
+    function renderControls(panel) {
+      panel.controls.innerHTML = '';
+
+      CONTROLS[panel.currentMod].forEach((control) => {
+        if (control.type === 'colors') {
+          renderColors(panel);
+          return;
+        }
+
+        const rowElement = document.createElement('div');
+        rowElement.className = 'control';
+        const label = document.createElement('label');
+        label.textContent = control.key;
+        rowElement.appendChild(label);
+
+        if (control.type === 'select') {
+          const select = document.createElement('select');
+
+          control.options.forEach((value) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = value;
+            select.appendChild(option);
+          });
+
+          select.value = panel.options[panel.currentMod][control.key];
+          select.addEventListener('change', () => {
+            updateOption(panel, control.key, select.value);
+          });
+          rowElement.appendChild(select);
+        } else {
+          const input = document.createElement('input');
+          const output = document.createElement('output');
+          input.type = 'range';
+          input.min = control.min;
+          input.max = control.max;
+          input.step = control.step;
+          input.value = panel.options[panel.currentMod][control.key];
+          output.textContent = input.value;
+          input.addEventListener('input', () => {
+            output.textContent = input.value;
+            const value = Number(input.value);
+            updateOption(
+              panel,
+              control.key,
+              control.key === 'maxTrailParticles' ? Math.round(value) : value,
+            );
+          });
+          rowElement.append(input, output);
+        }
+
+        panel.controls.appendChild(rowElement);
+      });
+    }
+
+    function renderColors(panel) {
+      const rowElement = document.createElement('div');
+      rowElement.className = 'control';
+      const label = document.createElement('label');
+      label.textContent = 'colors';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.placeholder = '#000000, #ffffff';
+      input.value = (panel.options.palette.colors ?? []).join(', ');
+      const apply = document.createElement('button');
+      apply.textContent = 'apply';
+      apply.addEventListener('click', () => {
+        const colors = input.value
+          .split(',')
+          .map((color) => color.trim())
+          .filter(Boolean);
+
+        if (colors.length === 0) {
+          updateOption(panel, 'colors', undefined);
+          return;
+        }
+
+        updateOption(panel, 'colors', colors);
+      });
+
+      rowElement.append(label, input, apply);
+      panel.controls.appendChild(rowElement);
+    }
+
+    function updateOption(panel, key, value) {
+      const options = { ...panel.options[panel.currentMod], [key]: value };
+      const applied = panel.renderer.setMod(panel.currentMod, options);
+
+      if (!applied) {
+        panel.log(`invalid ${panel.currentMod}.${key}`, true);
+        return;
+      }
+
+      panel.options[panel.currentMod] = options;
+      panel.log(`${panel.currentMod}.${key} updated`);
+    }
+
+    function startAll() {
+      running = true;
+      lastTick = performance.now();
+      panels.forEach((panel) => panel.renderer?.start());
+    }
+
+    function stopAll() {
+      running = false;
+      panels.forEach((panel) => panel.renderer?.stop());
+    }
+
+    function resetAll() {
+      elapsedMs = 0;
+      lastTick = performance.now();
+      panels.forEach((panel) => {
+        panel.renderer?.reset();
+        panel.log('reset');
+      });
+    }
+
+    function updateClock(now) {
+      if (running) {
+        elapsedMs += now - lastTick;
+      }
+
+      lastTick = now;
+      clockElement.textContent = `session time ${(elapsedMs / 1000).toFixed(2)} s`;
+      requestAnimationFrame(updateClock);
+    }
+
+    const initialMods = ['plain', 'palette', 'lcd', 'crt', 'phosphor'];
+    initialMods.forEach((name, index) => {
+      panels.push(createPanel(index, name));
+    });
+
+    document.querySelectorAll('button[data-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.action;
+
+        if (action === 'start') {
+          startAll();
+        } else if (action === 'stop') {
+          stopAll();
+        } else if (action === 'reset') {
+          resetAll();
+        } else if (action === 'background') {
+          const color = document.getElementById('background').value;
+          panels.forEach((panel) => panel.renderer?.setBackgroundColor(color));
+        } else if (action === 'resize') {
+          panels.forEach((panel) => panel.renderer?.resize());
+        }
+      });
+    });
+
+    document.getElementById('background').value = '#05070a';
+    startAll();
+    requestAnimationFrame(updateClock);
+  </script>
+</body>
+</html>
