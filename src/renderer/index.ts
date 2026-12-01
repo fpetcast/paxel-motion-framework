@@ -1,15 +1,16 @@
 import { GridController } from "../controllers/grid-controller";
-import { LoopSystem } from "../systems/loop-system";
-import { CollisionSystem } from "../systems/collision-system";
-import { ForceSystem } from "../systems/force-system";
+import { LayersController } from "../controllers/layers-controller";
 import { UpdatePaxelRendererConfig, type PaxelRendererConfig } from "../interfaces/renderer";
 import { type MotionVector2 } from "../interfaces/particle";
-import { LayersController } from "../controllers/layers-controller";
 import { GraphicsApi, GraphicsApiType } from "../interfaces/graphics-api";
 import { WebGlCanvasApi } from "./graphics-api/webgl-canvas";
 import { GridOptions } from "../interfaces/grid";
 import { LayerCollisionOptions } from "../interfaces/systems";
 import { IAddLayerConfig } from "../interfaces/layers";
+import { Simulation } from "../simulation/simulation";
+import { ModSelection } from "../mods/selection";
+import type { ModName, ModOptions } from "../interfaces/mods";
+import { error, warn } from "../utils/log";
 
 class PaxelRenderer {
   private inited: boolean = false;
@@ -26,30 +27,10 @@ class PaxelRenderer {
   private graphicsApi: GraphicsApi<GraphicsApiType>;
 
   /**
-   * SYSTEMS
-  */
-  private loopSystem = LoopSystem.instance;
-  private forceSystem = ForceSystem.instance;
-  private collisionSystem = CollisionSystem.instance;
-
-  /**
- * MOTION
- */
-  private lastTime: number = 0;
-  private accumulator: number = 0;
-  private loopFrameId: number | null;
-  private maxFPS: number = 30;
-  private get minFrameDuration(): number {
-    return 1000 / this.maxFPS;
-  }
-  private targetFPS: number = 15;
-  private get frameDuration(): number {
-    return 1000 / this.targetFPS;
-  }
-  private running: boolean = false;
-  private get isRunning(): boolean {
-    return this.running;
-  }
+   * SIMULATION
+   */
+  private simulation: Simulation;
+  private modSelection = new ModSelection();
 
   private defaultDrawColor = "#000000"
 
@@ -69,6 +50,16 @@ class PaxelRenderer {
       canExport: true,
     }
   ) {
+    this.layersController = new LayersController();
+    this.simulation = new Simulation(
+      {
+        layers: this.layersController,
+        canvas: this.canvas,
+        onFrame: () => this.draw(),
+      },
+      this.config.simulation,
+    );
+
     if (this.config.init) {
       this.init();
     }
@@ -78,7 +69,7 @@ class PaxelRenderer {
   //#region INIT
   init() {
     if (this.inited) {
-      console.warn('Paxel Renderer yet inited!');
+      warn('Paxel Renderer yet inited!');
       return;
     }
 
@@ -92,13 +83,22 @@ class PaxelRenderer {
     );
 
     if (this.graphicsApi.inited) {
-      this.layersController = new LayersController();
+      const activeMod = this.modSelection.active;
+
+      if (!this.graphicsApi.setMod(activeMod.definition, activeMod.options)) {
+        error("Cannot apply the selected mod:", activeMod.name);
+        return;
+      }
 
       const gridOptions: GridOptions = this.getGridOptions();
       this.gridController = new GridController(gridOptions);
 
-      const defaultLayer = this.config.defaultLayer;
-      this.addLayer(defaultLayer);
+      const firstLayer = this.layersController.getByIndex(0);
+      if (firstLayer) {
+        this.gridController.setLayer(firstLayer);
+      }
+
+      this.addLayer(this.config.defaultLayer);
 
       if (this.config?.defaultColor) {
         this.defaultDrawColor = this.config.defaultColor;
@@ -150,6 +150,8 @@ class PaxelRenderer {
       this.config.grid = config.grid;
       const gridOptions: GridOptions = this.getGridOptions();
       this.gridController.setGridOptions(gridOptions);
+      this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
+      this.draw();
     }
 
     if (config.canExport !== undefined) {
@@ -229,29 +231,29 @@ class PaxelRenderer {
     name: string,
     forceVector: MotionVector2,
   ) {
-    this.forceSystem.upsertForce(name, forceVector);
+    this.simulation.forceSystem.upsertForce(name, forceVector);
   }
 
   removeForce(name: string) {
-    this.forceSystem.removeForce(name);
+    this.simulation.forceSystem.removeForce(name);
   }
 
   applyForce(layerName: string, apply: boolean = true) {
     const layer = this.layersController.getByName(layerName);
 
     if (!layer) {
-      console.error('Cannot apply force to layer: ', layerName);
+      error('Cannot apply force to layer: ', layerName);
       return;
     }
 
-    this.forceSystem.apply(layer, apply);
+    this.simulation.forceSystem.apply(layer, apply);
   }
 
   setForceOnLayer(layerName: string, forceName: string) {
     const layer = this.layersController.getByName(layerName);
 
     if (layer) {
-      this.forceSystem.addForceToLayer(layer, forceName);
+      this.simulation.forceSystem.addForceToLayer(layer, forceName);
     }
   }
 
@@ -259,7 +261,7 @@ class PaxelRenderer {
     const layer = this.layersController.getByName(layerName);
 
     if (layer) {
-      this.forceSystem.removeForceFromLayer(layer, forceName);
+      this.simulation.forceSystem.removeForceFromLayer(layer, forceName);
     }
   }
 
@@ -272,29 +274,29 @@ class PaxelRenderer {
     loopTime: number
   ) {
     const loopMs = loopTime * 1000;
-    this.loopSystem.setLoopAfter(loopMs);
+    this.simulation.loopSystem.setLoopAfter(loopMs);
   }
 
   applyLoop(layerName: string, apply: boolean = true) {
     const layer = this.layersController.getByName(layerName);
 
     if (!layer) {
-      console.error('Cannot apply loop to layer: ', layerName);
+      error('Cannot apply loop to layer: ', layerName);
       return;
     }
 
-    this.loopSystem.apply(layer, apply);
+    this.simulation.loopSystem.apply(layer, apply);
   }
 
   applyCollision(layerName: string, apply: boolean = true) {
     const layer = this.layersController.getByName(layerName);
 
     if (!layer) {
-      console.error('Cannot apply loop to layer: ', layerName);
+      error('Cannot apply collision to layer: ', layerName);
       return;
     }
 
-    this.collisionSystem.apply(layer, apply);
+    this.simulation.collisionSystem.apply(layer, apply);
   }
   //#endregion
 
@@ -306,46 +308,57 @@ class PaxelRenderer {
     collision: true,
   }) {
     if (!name) {
-      console.warn("Cannot add layer with invalid name: ", name);
+      warn("Cannot add layer with invalid name: ", name);
       return;
     }
 
     const existingLayer = this.layersController.getByName(name);
     if (!!existingLayer) {
-      console.warn("Cannot add layer with name of existing layer: ", name);
+      warn("Cannot add layer with name of existing layer: ", name);
       return;
     }
 
     const layer = this.layersController.create(name);
 
-    if (this.gridController.getLayer() === undefined) {
-      const layer = this.layersController.getByIndex(0);
-      this.gridController.setLayer(layer);
+    if (this.gridController?.getLayer() === undefined) {
+      this.gridController?.setLayer(this.layersController.getByIndex(0));
     }
 
     const { force, loop, collision } = addLayerConfig;
 
     if (force !== undefined) {
-      this.applyForce(layer.name, force);
+      this.simulation.forceSystem.apply(layer, force);
     }
 
     if (loop !== undefined) {
-      this.applyLoop(layer.name, loop);
+      this.simulation.loopSystem.apply(layer, loop);
     }
 
     if (collision !== undefined) {
-      this.applyCollision(layer.name, collision);
+      this.simulation.collisionSystem.apply(layer, collision);
     }
 
     return name;
   }
 
   removeLayerByName(name: string) {
+    const layer = this.layersController.getByName(name);
     const removed = this.layersController.drop(name);
 
-    if (removed >= 0) {
-      this.draw();
+    if (removed < 0 || !layer) {
+      return removed;
     }
+
+    this.simulation.forgetLayer(layer);
+
+    if (this.gridController && this.gridController.getLayer() === layer) {
+      const nextLayer = this.layersController.getByIndex(0);
+      if (nextLayer) {
+        this.gridController.setLayer(nextLayer);
+      }
+    }
+
+    this.draw();
 
     return removed;
   }
@@ -372,7 +385,7 @@ class PaxelRenderer {
     const layer = this.layersController.getByName(name);
 
     if (layer) {
-      this.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
+      this.simulation.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
     }
   }
 
@@ -398,164 +411,71 @@ class PaxelRenderer {
 
   //#region MOTION
   setFPS(fps: number) {
-    if (fps > this.maxFPS) {
-      console.warn("The max fps limit is set to", this.maxFPS);
-      return;
+    this.simulation.setFPS(fps);
+  }
+
+  /**
+   * Selects a built-in mod. The previous mod stays active on invalid input or
+   * shader failure. Option updates for the active mod reuse the program.
+   */
+  setMod<K extends ModName>(name: K, options?: ModOptions<K>): boolean {
+    const selection = this.modSelection.prepare(name, options);
+
+    if (!selection) {
+      return false;
     }
 
-    this.targetFPS = fps;
+    if (
+      this.graphicsApi &&
+      !this.graphicsApi.setMod(selection.definition, selection.options)
+    ) {
+      return false;
+    }
+
+    if (selection.changed) {
+      const companion = selection.definition.createCompanion
+        ? selection.definition.createCompanion(selection.options)
+        : null;
+      this.simulation.setModCompanion(companion);
+    } else {
+      this.simulation.configureModCompanion(selection.options);
+    }
+
+    this.modSelection.commit(selection);
+    this.draw();
+
+    return true;
   }
 
   start() {
-    if (this.isRunning) {
-      return;
-    }
-
-    this.running = true;
-    this.lastTime = performance.now();
-
-    this.loopSystem.init();
-    this.loop();
+    this.simulation.start();
   }
 
   reset() {
-    this.loopSystem.reset();
-
-    this.layersController.getParticles().forEach(particle => {
-      particle.restoreOriginalPosition();
-      particle.setFreeze(false);
-    });
-
-    if (!this.isRunning) {
-      this.draw();
-    }
+    this.simulation.reset();
   }
 
   stop() {
-    if (!this.isRunning) {
-      return;
-    }
-
-    this.running = false;
-
-    if (this.loopFrameId) {
-      cancelAnimationFrame(this.loopFrameId);
-      this.loopFrameId = null;
-    }
+    this.simulation.stop();
   }
   //#endregion
   //#endregion
 
 
-  //#region MAIN LOOP
-  private loop(now?: number) {
-    if (!this.isRunning) {
-      return;
-    }
-
-    const currentTime = now ?? performance.now();
-
-    const deltaTime = currentTime - this.lastTime; //ms
-    this.lastTime = currentTime;
-
-    //clamping deltaTime
-    const maxFrameTime = 200;
-    const ft = Math.min(deltaTime, maxFrameTime); //ms
-
-    this.accumulator += ft;
-
-    // fixed step => motion simulation update
-    if (this.accumulator >= this.frameDuration) {
-      const layers = this.layersController.getAll();
-      this.loopSystem.update(this.accumulator);
-
-      for (const layer of layers) {
-        if (!layer.visible) {
-          continue;
-        }
-
-        const { particles } = layer;
-
-        const isForceEnabled = this.forceSystem.isRegistered(layer);
-        const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
-
-        for (const particle of particles) {
-          if (particle.isFreezed) {
-            continue;
-          }
-
-          let updatePos: MotionVector2 = { ...particle.position };
-
-          if (isForceEnabled) {
-            const totalLayerForce = this.forceSystem.getLayerForcesResult(layer);
-            updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
-          }
-
-          if (isCollisionEnabled) {
-            const collisionOptions = this.collisionSystem.getLayerCollisionOptions(layer);
-
-            if (collisionOptions?.stopOnBounds) {
-              const checkBoundsCollision = this.collisionSystem.checkBoundsCollision(
-                this.canvas,
-                layer,
-                particle,
-                updatePos
-              );
-
-              if (checkBoundsCollision) {
-                this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
-                continue;
-              }
-            }
-
-            let isParticleCollision = false;
-
-            const collidersLayers = this.collisionSystem.getLayerColliders(layer);
-            const collidersParticles = this.layersController.getParticles({
-              includeLayers: collidersLayers,
-            });
-
-            for (const colliderParticle of collidersParticles) {
-              if (particle.id === colliderParticle.id) {
-                continue;
-              }
-
-              isParticleCollision = this.collisionSystem.checkParticleCollision(
-                layer,
-                particle,
-                updatePos,
-                colliderParticle
-              );
-
-              if (isParticleCollision) {
-                break;
-              }
-            }
-
-            if (isParticleCollision) {
-              continue;
-            }
-          }
-
-          particle.setPosition(updatePos.x, updatePos.y);
-        }
-      }
-
-      this.loopSystem.checkLoop();
-      this.accumulator = 0;
-    }
-
-    this.draw();
-
-    if (this.isRunning) {
-      this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
-    }
-  }
-
+  //#region DRAW PIPELINE
   draw() {
+    if (!this.graphicsApi) {
+      return;
+    }
+
     this.graphicsApi.draw(
       this.getGridOptions(),
-      this.layersController.getParticles()
+      [
+        ...this.simulation.modRenderParticles,
+        ...this.layersController.getParticles(),
+      ],
+      this.simulation.playbackTimeSeconds,
+      this.modSelection.active,
     );
   }
   //#endregion
@@ -563,7 +483,7 @@ class PaxelRenderer {
 
   //#region UTILS
   private getCellSize() {
-    return Math.floor(this.canvas.width / this.config.grid.rows);
+    return Math.floor(this.canvas.width / this.config.grid.columns);
   }
 
   private getGridOptions() {

@@ -1,7 +1,6 @@
-
 import { ILayerInstance } from "../entities/layer";
 import { MotionVector2 } from "../interfaces/particle";
-import { IForce } from "../interfaces/systems";
+import { ForceSystemOptions, IForce } from "../interfaces/systems";
 import { PaxelParticle } from "../entities/particle";
 import { SystemAbstract } from "./system.abstract";
 
@@ -9,30 +8,41 @@ class ForceSystem extends SystemAbstract {
   private forces: IForce[] = [];
   private forcesOnLayers: Map<ILayerInstance, IForce[]> = new Map();
 
-  init() { }
+  constructor(_options: ForceSystemOptions = {}) {
+    super();
+  }
 
-  update(time: number) { };
+  update(_time: number) { };
 
   clear() {
     this.forces = [];
+    this.forcesOnLayers.clear();
   }
 
   addForceToLayer(layer: ILayerInstance, forceName: string) {
     const force = this.getForceByName(forceName);
 
-    if (force) {
-      const layerForces = this.getForcesOnLayer(layer);
-      this.forcesOnLayers.set(layer, Array.from(new Set([...layerForces, force])));
+    if (!force) {
+      return;
     }
+
+    const layerForces = this.getForcesOnLayer(layer);
+
+    if (layerForces.includes(force)) {
+      return;
+    }
+
+    this.forcesOnLayers.set(layer, [...layerForces, force]);
   }
 
   removeForceFromLayer(layer: ILayerInstance, forceName: string) {
     const layerForces = this.getForcesOnLayer(layer);
-    const forceIndex = layerForces.findIndex((f) => f.name === forceName);
+    const nextForces = layerForces.filter((force) => force.name !== forceName);
 
-    if (forceIndex >= 0) {
-      layerForces.splice(forceIndex, 1);
-      this.forcesOnLayers.set(layer, layerForces);
+    if (nextForces.length > 0) {
+      this.forcesOnLayers.set(layer, nextForces);
+    } else {
+      this.forcesOnLayers.delete(layer);
     }
   }
 
@@ -43,31 +53,32 @@ class ForceSystem extends SystemAbstract {
   getLayerForcesResult(layer: ILayerInstance): MotionVector2 {
     const forces = this.getForcesOnLayer(layer);
 
-    const zeroForce = {
-      x: 0,
-      y: 0
-    }
-
-    return forces?.reduce<MotionVector2>((result, force) => {
+    return forces.reduce<MotionVector2>((result, force) => {
       result.x += force.intensity.x;
       result.y += force.intensity.y;
 
       return result;
-    }, zeroForce) ?? zeroForce;
+    }, { x: 0, y: 0 });
   }
 
 
   getForceByName(forceName: string): IForce | undefined {
-    const searched = this.forces.find((f) => f.name === forceName);
-
-    if (!searched) {
-      console.warn("Cannot find force with name:", searched);
-    }
-
-    return searched
+    return this.forces.find((force) => force.name === forceName);
   }
 
+  /**
+   * Registers a force, updating it in place when the name already exists.
+   * Layer associations hold the force object, so replacing it would detach
+   * the update from the layers that already use it.
+   */
   upsertForce(name: string, intensity: MotionVector2) {
+    const existing = this.getForceByName(name);
+
+    if (existing) {
+      existing.intensity = intensity;
+      return;
+    }
+
     this.forces.push({
       name,
       intensity
@@ -75,14 +86,25 @@ class ForceSystem extends SystemAbstract {
   }
 
   removeForce(name: string) {
-    const removeIndex = this.forces.findIndex((f) => f.name === name);
+    const removeIndex = this.forces.findIndex((force) => force.name === name);
 
-    if (removeIndex >= 0) {
-      this.forces.splice(removeIndex, 1);
-      return removeIndex;
+    if (removeIndex < 0) {
+      return -1;
     }
 
-    return -1;
+    const [removed] = this.forces.splice(removeIndex, 1);
+
+    this.forcesOnLayers.forEach((layerForces, layer) => {
+      const nextForces = layerForces.filter((force) => force !== removed);
+
+      if (nextForces.length > 0) {
+        this.forcesOnLayers.set(layer, nextForces);
+      } else {
+        this.forcesOnLayers.delete(layer);
+      }
+    });
+
+    return removeIndex;
   }
 
   applyForceToParticle(forceIntensity: MotionVector2, particle: PaxelParticle): MotionVector2 {
@@ -105,19 +127,6 @@ class ForceSystem extends SystemAbstract {
       x: particle.size.x * force.x,
       y: particle.size.y * force.y
     }
-  }
-
-  private constructor() {
-    super();
-  }
-
-  private static _instance: ForceSystem;
-  public static get instance(): ForceSystem {
-    if (!ForceSystem._instance) {
-      ForceSystem._instance = new ForceSystem();
-    }
-
-    return ForceSystem._instance;
   }
 }
 

@@ -1,4 +1,3 @@
-
 import { ILayerInstance } from "../entities/layer";
 import { MotionVector2 } from "./particle"
 
@@ -21,8 +20,18 @@ export interface LayerCollisionOptions {
 
 export type CollisionResponse = "loop" | "destroy" | "freeze";
 
+/** Options accepted by the loop system at construction. */
+export interface LoopSystemOptions {
+  loopAfterMs?: number;
+}
+
+/** Reserved for Phase 2 CPU companions; empty today. */
+export interface ForceSystemOptions { }
+
+/** System-level collision options; per-layer options stay in the public API. */
+export interface CollisionSystemOptions { }
+
 export interface ISystem {
-  init: () => void
   registry: Map<string, ILayerInstance>
   apply: (layer: ILayerInstance, apply: boolean) => void
   toggle: (layer: ILayerInstance) => void

@@ -1,5 +1,6 @@
-import { PaxelParticle } from "../particle";
+import { PaxelParticle } from "../entities/particle";
 import { GridOptions } from "./grid";
+import type { ModRenderDefinition, ModRenderSelection } from "./mod-render";
 
 export type GraphicsApiType = "webgl"
 export interface GraphicsApi<T extends GraphicsApiType> {
@@ -7,9 +8,15 @@ export interface GraphicsApi<T extends GraphicsApiType> {
   inited: boolean,
   canExport: boolean,
   backgroundColor: string,
+  setMod: (
+    definition: ModRenderDefinition,
+    options: Readonly<Record<string, unknown>>,
+  ) => boolean,
   draw: (
     gridOptions: GridOptions,
-    cells: PaxelParticle[]
+    cells: PaxelParticle[],
+    timeSeconds: number,
+    mod: ModRenderSelection,
   ) => void,
   resize: () => void,
 }

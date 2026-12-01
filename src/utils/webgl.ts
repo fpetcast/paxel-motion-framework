@@ -1,3 +1,5 @@
+import { error } from "./log";
+
 function resizeCanvasToDisplaySize(canvas: HTMLCanvasElement) {
   // Lookup the size the browser is displaying the canvas in CSS pixels.
   const displayWidth = canvas.clientWidth;
@@ -76,7 +78,7 @@ function parseColorRGBA(
         /^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/
       );
       if (!numMatch) {
-        console.error(`Color format not valid: "${color}"`);
+        error(`Color format not valid: "${color}"`);
         return new Float32Array([1.0, 1.0, 1.0, 1.0]);
       }
       const toVal = (v: string) =>
@@ -116,9 +118,6 @@ const loadShader = (
 
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const errorMsg = `An error occurred compiling the shaders: ${gl.getShaderInfoLog(shader)}`;
-    console.error(
-      errorMsg
-    );
     gl.deleteShader(shader);
     throw new Error(errorMsg);
   }
@@ -153,7 +152,6 @@ const createGraphicProgram = (
     const errorMsg = `Unable to initialize the shader program: ${gl.getProgramInfoLog(
       shaderProgram,
     )}`;
-    console.error(errorMsg);
     throw new Error(errorMsg);
   }
 

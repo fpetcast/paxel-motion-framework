@@ -30,6 +30,13 @@ class PaxelParticle {
     return this._visible;
   }
 
+  private _brightness: number = 1;
+  public get brightness() {
+    return this._brightness;
+  }
+
+  private _originalBrightness: number = 1;
+
   private _position: MotionVector2;
   public get position() {
     return this._position;
@@ -49,6 +56,7 @@ class PaxelParticle {
       width: number;
       height: number;
       color?: string;
+      brightness?: number;
     }
   ) {
     this._id = this.getUuid();
@@ -59,12 +67,21 @@ class PaxelParticle {
     if (data?.color) {
       this.color = data.color;
     }
+    if (data.brightness !== undefined) {
+      this.setBrightness(data.brightness);
+      this._originalBrightness = this._brightness;
+    }
   }
 
   setPosition(x: number, y: number) {
     this._position = {
       x, y
     }
+  }
+
+  setSize(width: number, height: number) {
+    this.width = width;
+    this.height = height;
   }
 
   getColor() {
@@ -90,6 +107,19 @@ class PaxelParticle {
 
   setVisible(visible: boolean) {
     this._visible = visible;
+  }
+
+  setBrightness(value: number) {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+
+    this._brightness = Math.min(1, Math.max(0, value));
+  }
+
+  restoreOriginalBrightness(): number {
+    this._brightness = this._originalBrightness;
+    return this._brightness;
   }
 
   private getUuid() {

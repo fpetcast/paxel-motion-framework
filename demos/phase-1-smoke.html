@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paxel Motion — Phase 1 smoke</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101216;
+      --panel: #171a21;
+      --line: #2a2f3a;
+      --text: #e6e9ef;
+      --muted: #9aa3b2;
+      --accent: #ffcc00;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    header { padding: 20px 24px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    header p { margin: 0; color: var(--muted); max-width: 900px; }
+    code { color: var(--text); }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 380px;
+      gap: 24px;
+      padding: 24px;
+      align-items: start;
+    }
+    .stages {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      align-items: flex-start;
+    }
+    .stage-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .stage-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      color: var(--muted);
+    }
+    .stage-head strong { color: var(--text); }
+    canvas { display: block; background: #000; image-rendering: pixelated; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    .log {
+      margin-top: 10px;
+      padding: 8px;
+      min-height: 38px;
+      max-width: 420px;
+      background: #0d0f13;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    aside {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin: 18px 0 8px; }
+    aside h2:first-child { margin-top: 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; align-items: center; }
+    button {
+      background: #232936;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 6px 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    input[type="color"] { width: 34px; height: 30px; border: 1px solid var(--line); background: none; padding: 0; }
+    input[type="number"] {
+      width: 64px;
+      padding: 5px 6px;
+      background: #0d0f13;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      font: inherit;
+    }
+    .hint { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+    .features {
+      margin: 0 24px 32px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .features h2 { margin-top: 0; }
+    .checks {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 8px 24px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      color: var(--muted);
+    }
+    .checks label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+    .checks input { margin-top: 3px; }
+    .checks strong { color: var(--text); }
+    @media (max-width: 1400px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Phase 1 — Simulation split smoke page</h1>
+    <p>
+      Serve the repository root with any static HTTP server: the page imports <code>../build/index.js</code> via ESM.
+      A quick local example is <code>python3 -m http.server 8000</code>, then open
+      <code>http://localhost:8000/demos/phase-1-smoke.html</code>.
+    </p>
+  </header>
+
+  <main>
+    <section class="stages">
+      <div class="stage-card">
+        <div class="stage-head">
+          <strong>Main renderer</strong>
+          <span class="legend">
+            <span><i class="swatch" style="background:#ffcc00"></i>base</span>
+            <span><i class="swatch" style="background:#ff5577"></i>motion</span>
+            <span><i class="swatch" style="background:#ffffff"></i>overlay</span>
+            <span><i class="swatch" style="background:#55ff99"></i>temp</span>
+          </span>
+        </div>
+        <canvas id="stage"></canvas>
+        <div class="log" id="log-primary">ready</div>
+      </div>
+
+      <div class="stage-card">
+        <div class="stage-head">
+          <strong>Second renderer</strong>
+          <span class="legend"><span>independence check</span></span>
+        </div>
+        <canvas id="stage-2"></canvas>
+        <div class="row" style="margin-top:10px">
+          <button data-action="second-start">start second</button>
+          <button data-action="second-stop">stop second</button>
+        </div>
+        <div class="log" id="log-secondary">ready</div>
+      </div>
+    </section>
+
+    <aside>
+      <h2>Playback</h2>
+      <div class="row">
+        <button data-action="start">start</button>
+        <button data-action="stop">stop</button>
+        <button data-action="reset">reset while stopped</button>
+      </div>
+
+      <h2>Layers</h2>
+      <p class="hint">Colors match the legend above: base yellow, motion pink, overlay white, temp green.</p>
+      <div class="row">
+        <button data-action="toggle-overlay">toggle overlay (white)</button>
+        <button data-action="reorder-overlay">reorder overlay (white) → 0</button>
+      </div>
+      <div class="row">
+        <button data-action="add-temp">add temp (green)</button>
+        <button data-action="remove-temp">remove temp (green)</button>
+      </div>
+
+      <h2>Drawing</h2>
+      <div class="row">
+        <button data-action="redraw">redraw scene</button>
+        <button data-action="clear-overlay">clear overlay (white)</button>
+      </div>
+
+      <h2>Force vector</h2>
+      <p class="hint">Grid units per step, relative to the particle size. The force is named <code>vector</code>.</p>
+      <div class="row">
+        <label>x <input id="force-x" type="number" value="0.5" step="0.1" min="-2" max="2"></label>
+        <label>y <input id="force-y" type="number" value="0.5" step="0.1" min="-2" max="2"></label>
+      </div>
+      <div class="row">
+        <button data-action="apply-vector">apply vector to motion</button>
+        <button data-action="remove-vector">remove vector</button>
+      </div>
+
+      <h2>Collision</h2>
+      <div class="row">
+        <button data-action="collision-on">stopOnBounds on</button>
+        <button data-action="collision-off">stopOnBounds off</button>
+      </div>
+
+      <h2>Loop</h2>
+      <div class="row">
+        <button data-action="loop-on">loop 2s on</button>
+        <button data-action="loop-off">loop off</button>
+      </div>
+
+      <h2>FPS</h2>
+      <div class="row">
+        <button data-action="fps-10">setFPS(10)</button>
+        <button data-action="fps-30">setFPS(30)</button>
+        <button data-action="fps-70">setFPS(70) — cap warning</button>
+      </div>
+
+      <h2>Canvas</h2>
+      <div class="row">
+        <input id="bg-color" type="color" value="#101a2b">
+        <button data-action="background">set background</button>
+        <button data-action="resize">resize()</button>
+      </div>
+    </aside>
+  </main>
+
+  <section class="features">
+    <h2>Features to verify</h2>
+    <ul class="checks">
+      <li><label><input type="checkbox"> <span><strong>Layer colors</strong> — base yellow, motion pink, overlay white, temp green; each layer keeps its own pixels.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Toggle overlay</strong> hides only the white block, leaving yellow and pink untouched.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Reorder + lookup</strong> — move overlay to index 0, then toggle it by name: the white block still toggles.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Remove layer</strong> — add temp, draw into it, remove it, then draw on base: no ghost pixels and no errors.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Force vector</strong> — start moves the pink block by the x/y values; changing them and applying changes the direction and speed.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Remove and re-apply force</strong> — after <em>remove vector</em> motion stops; <em>apply vector</em> recreates the force and motion resumes.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>stopOnBounds</strong> — the pink block freezes at the canvas edge; on the bottom edge it stops fully inside. Non-square cells are covered by the unit test because public drawing only creates square particles.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Loop</strong> — with loop 2s on, the pink block returns to its starting cells and unfreezes.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>FPS</strong> — 10 and 30 apply; 70 logs the cap warning and keeps the previous target.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Reset while stopped</strong> — stop, then reset: the canvas repaints without a running loop.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Second renderer</strong> — start/stop affects only the second canvas; the main renderer keeps running.</span></label></li>
+      <li><label><input type="checkbox"> <span><strong>Background and resize</strong> — both redraw the canvas through the presentation shell.</span></label></li>
+    </ul>
+  </section>
+
+  <script type="module">
+    import { PaxelRenderer } from '../build/index.js';
+
+    const primaryLogElement = document.getElementById('log-primary');
+    const secondaryLogElement = document.getElementById('log-secondary');
+    const stamp = () => new Date().toLocaleTimeString();
+    const primaryLog = (message) => { primaryLogElement.textContent = `${stamp()}  ${message}`; };
+    const secondaryLog = (message) => { secondaryLogElement.textContent = `${stamp()}  ${message}`; };
+
+    const canvas = document.getElementById('stage');
+    const secondCanvas = document.getElementById('stage-2');
+
+    const renderer = new PaxelRenderer(canvas, {
+      init: true,
+      canExport: false,
+      canvas: { width: 420, height: 420 },
+      grid: { rows: 24, columns: 24 },
+      defaultLayer: 'base',
+    });
+
+    if (renderer.getLayers().length === 0) {
+      primaryLog('WebGL2 is not available in this browser; the smoke page cannot run.');
+      throw new Error('WebGL2 unavailable');
+    }
+
+    const secondary = new PaxelRenderer(secondCanvas, {
+      init: true,
+      canExport: false,
+      canvas: { width: 420, height: 420 },
+      grid: { rows: 24, columns: 24 },
+      defaultLayer: 'base-2',
+    });
+
+    renderer.addLayer('motion', { force: true, loop: true, collision: true });
+    renderer.addLayer('overlay', { force: false, loop: false, collision: false });
+    secondary.addLayer('motion-2');
+
+    renderer.setLayerCollision('motion', { stopOnBounds: true });
+    renderer.setLoopDuration(2);
+    renderer.createForce('vector', { x: 0.5, y: 0.5 });
+    renderer.setForceOnLayer('motion', 'vector');
+
+    secondary.createForce('drift', { x: -0.5, y: 0.5 });
+    secondary.setForceOnLayer('motion-2', 'drift');
+
+    const forceX = document.getElementById('force-x');
+    const forceY = document.getElementById('force-y');
+
+    function paint(target, layer, rowStart, columnStart, rows, columns, color) {
+      for (let row = rowStart; row < rowStart + rows; row += 1) {
+        for (let column = columnStart; column < columnStart + columns; column += 1) {
+          target.putPixel(row, column, color, layer);
+        }
+      }
+    }
+
+    function drawPrimaryScene() {
+      renderer.clearAllLayers();
+      paint(renderer, 'base', 4, 4, 4, 6, '#ffcc00');
+      paint(renderer, 'motion', 2, 2, 4, 4, '#ff5577');
+      paint(renderer, 'overlay', 10, 10, 2, 2, '#ffffff');
+    }
+
+    function drawSecondaryScene() {
+      secondary.clearAllLayers();
+      paint(secondary, 'motion-2', 2, 12, 3, 3, '#55ff99');
+      paint(secondary, 'base-2', 8, 8, 1, 1, '#ffffff');
+    }
+
+    drawPrimaryScene();
+    drawSecondaryScene();
+    primaryLog('scene drawn on base (yellow), motion (pink), overlay (white)');
+    secondaryLog('scene drawn; start/stop is independent of the main renderer');
+
+    let overlayHidden = false;
+
+    const actions = {
+      start: () => { renderer.start(); primaryLog('start: fixed-step loop running'); },
+      stop: () => { renderer.stop(); primaryLog('stop: loop stopped'); },
+      reset: () => { renderer.stop(); renderer.reset(); primaryLog('reset while stopped: particles rewound and repainted'); },
+      'toggle-overlay': () => {
+        overlayHidden = !overlayHidden;
+        renderer.setLayerVisibility('overlay', !overlayHidden);
+        primaryLog(`overlay (white) ${overlayHidden ? 'hidden' : 'visible'}`);
+      },
+      'reorder-overlay': () => {
+        renderer.changeLayerOrder('overlay', 0);
+        primaryLog('overlay (white) moved to index 0; layers: ' + renderer.getLayers().join(', '));
+      },
+      'add-temp': () => {
+        renderer.addLayer('temp');
+        paint(renderer, 'temp', 18, 18, 2, 2, '#55ff99');
+        primaryLog('temp (green) added and drawn; layers: ' + renderer.getLayers().join(', '));
+      },
+      'remove-temp': () => {
+        const removed = renderer.removeLayerByName('temp');
+        renderer.putPixel(21, 21, '#ffcc00', 'base');
+        primaryLog(`temp (green) removed at index ${removed}; drawing on base still works`);
+      },
+      redraw: () => { drawPrimaryScene(); primaryLog('scene redrawn'); },
+      'clear-overlay': () => { renderer.clearLayer('overlay'); primaryLog('overlay (white) cleared'); },
+      'apply-vector': () => {
+        const x = Number(forceX.value);
+        const y = Number(forceY.value);
+        renderer.createForce('vector', { x, y });
+        renderer.setForceOnLayer('motion', 'vector');
+        renderer.applyForce('motion', true);
+        primaryLog(`vector applied to motion: x ${x}, y ${y}`);
+      },
+      'remove-vector': () => {
+        renderer.removeForce('vector');
+        primaryLog('vector removed; motion stops. Apply vector recreates it.');
+      },
+      'collision-on': () => {
+        renderer.setLayerCollision('motion', { stopOnBounds: true });
+        renderer.applyCollision('motion', true);
+        primaryLog('stopOnBounds enabled on motion');
+      },
+      'collision-off': () => {
+        renderer.setLayerCollision('motion', { stopOnBounds: false });
+        renderer.applyCollision('motion', false);
+        primaryLog('stopOnBounds disabled on motion');
+      },
+      'loop-on': () => {
+        renderer.setLoopDuration(2);
+        renderer.applyLoop('motion', true);
+        primaryLog('loop every 2s enabled on motion');
+      },
+      'loop-off': () => { renderer.applyLoop('motion', false); primaryLog('loop disabled on motion'); },
+      'fps-10': () => { renderer.setFPS(10); primaryLog('setFPS(10)'); },
+      'fps-30': () => { renderer.setFPS(30); primaryLog('setFPS(30)'); },
+      'fps-70': () => { renderer.setFPS(70); primaryLog('setFPS(70): cap warning expected in the console, target unchanged'); },
+      background: () => {
+        const color = document.getElementById('bg-color').value;
+        renderer.setBackgroundColor(color);
+        primaryLog(`background set to ${color}`);
+      },
+      resize: () => { renderer.resize(); primaryLog('resize() called'); },
+      'second-start': () => { secondary.start(); secondaryLog('second renderer started'); },
+      'second-stop': () => { secondary.stop(); secondaryLog('second renderer stopped; main keeps running'); },
+    };
+
+    document.querySelectorAll('button[data-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = actions[button.dataset.action];
+        if (!action) return;
+        try {
+          action();
+        } catch (error) {
+          primaryLog('error: ' + error.message);
+          console.error(error);
+        }
+      });
+    });
+  </script>
+</body>
+</html>

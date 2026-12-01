@@ -1,15 +1,18 @@
-
 import { ILayerInstance } from "../entities/layer";
+import { LoopSystemOptions } from "../interfaces/systems";
 import { SystemAbstract } from "./system.abstract";
 
-class LoopSystem extends SystemAbstract {
-  private loopAfter = 2000;
-  private loopTimer = 0;
+const DEFAULT_LOOP_AFTER_MS = 2000;
 
-  init() {
-    if (this.loopTimer <= 0) {
-      this.reset();
-    }
+class LoopSystem extends SystemAbstract {
+  private loopAfter: number;
+  private loopTimer: number;
+
+  constructor(options: LoopSystemOptions = {}) {
+    super();
+
+    this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+    this.loopTimer = this.loopAfter;
   }
 
   update(time: number) {
@@ -25,12 +28,16 @@ class LoopSystem extends SystemAbstract {
       this.loop(layer);
     })
 
-    this.reset();
+    this.resetTimer();
 
     return true;
   }
 
-  reset() {
+  /**
+   * Restarts the loop countdown without touching particles.
+   * Playback rewind lives in Simulation.reset().
+   */
+  resetTimer() {
     this.loopTimer = this.loopAfter;
   }
 
@@ -45,19 +52,6 @@ class LoopSystem extends SystemAbstract {
       particle.setFreeze(false);
       particle.setVisible(true);
     });
-  }
-
-  private constructor() {
-    super();
-  }
-
-  private static _instance: LoopSystem;
-  public static get instance(): LoopSystem {
-    if (!LoopSystem._instance) {
-      LoopSystem._instance = new LoopSystem();
-    }
-
-    return LoopSystem._instance;
   }
 }
 

@@ -6,6 +6,7 @@ A lightweight **pixel art** and **environment simulation** framework for HTML Ca
 ## ✨ Features
 
 - 🖌 **Pixel‑perfect rendering** for authentic retro aesthetics
+- 🕹 **Pluggable mods**: plain, palette, LCD, CRT and phosphor looks with typed options
 - 🌦 **Environment simulation**: forces, collisions and physics
 - 🧩 Modular API for drawing, animating, and composing scenes
 - ⚡ Optimized for performance in modern browsers with webgl
@@ -34,7 +35,19 @@ This library is **not published on npm**. You can install it in two ways:
    the build folder is updated with the latest stable release.
    Copy it directly into your project and import from there.
 
-The **build** folder contains the index file of the library, the minified version and the .d.ts for types.
+The **build** folder contains `index.js` (ESM), `index.mjs` (minified ESM) and `index.d.ts` for types.
+
+---
+
+## 🧪 Development
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm test            # Vitest, headless
+npm run build       # regenerate build/
+```
+
+Unit tests cover the simulation core and mod runtime. The mod gallery runs against the built files: serve the repository root over HTTP and open `demos/mod-gallery.html` (browsers do not load ES modules from `file://`).
 
 ---
 
@@ -64,8 +77,8 @@ document.body.appendChild(canvas);
 
 export const config: PaxelRendererConfig = {
   init: true, // initialize without calling the init method
-  canExport: true, // let you export frames
-  defaultLayer: "default" //default layer name
+  canExport: true, // preserve the drawing buffer so the canvas can be read back
+  defaultLayer: "default", // default layer name
   canvas: {
     width: 640, // will set canvas width
     height: 640, // will set canvas height
@@ -85,35 +98,37 @@ Now let's begin to draw something on the screen: calling this function
 after initialization to display a frame border around the canvas.
 
 ```typescript
-function effect = (
+function effect(
   paxelRenderer: PaxelRenderer,
   config: PaxelRendererConfig,
   intervalDuration: number = 100,
-  color: string = "#000000" //rgba or hex color
-)  {
-  const maxX = config.grid.rows;
-  const maxY = config.grid.columns;
-  let x = 0;
-  let y = 0;
+  color: string = "#000000" // rgba or hex color
+) {
+  const maxRows = config.grid.rows;
+  const maxColumns = config.grid.columns;
+  let row = 0;
+  let column = 0;
 
   const interval = setInterval(() => {
-    if (x < maxX) {
-      paxelRenderer.putPixel(x, 0, color);
-      paxelRenderer.putPixel(maxX - x, maxY - 1, color);
-      x++;
+    if (row < maxRows) {
+      paxelRenderer.putPixel(row, 0, color);
+      paxelRenderer.putPixel(maxRows - 1 - row, maxColumns - 1, color);
+      row++;
     }
 
-    if (y < maxY) {
-      paxelRenderer.putPixel(0, y, color);
-      paxelRenderer.putPixel(maxX - 1, maxY - y, color);
-      y++;
+    if (column < maxColumns) {
+      paxelRenderer.putPixel(0, column, color);
+      paxelRenderer.putPixel(maxRows - 1, maxColumns - 1 - column, color);
+      column++;
     }
 
-    if (y >= maxX && x >= maxX) {
+    if (row >= maxRows && column >= maxColumns) {
       clearInterval(interval);
     }
   }, intervalDuration);
 }
+
+effect(paxelRenderer, config, 50, "#ffffff");
 ```
 
 Using **putPixel** method we can show pixels at specific positions
@@ -177,17 +192,57 @@ const notVisible = "not-visible";
 paxelRenderer.setLayerVisibility(notVisible, false);
 ```
 
+### 🎛 Mods
+Each renderer applies exactly one **mod**: a shader program, its typed options and — for `phosphor` — a CPU companion. `setMod` returns `true` on success and `false` on invalid input or shader failure, keeping the previous mod active.
+
+```typescript
+paxelRenderer.setMod("crt", { scanlines: 0.5, curvature: 0.2 });
+paxelRenderer.setMod("phosphor", { persistenceMs: 900 });
+
+// same mod: merges options, reuses the program and keeps existing trails
+paxelRenderer.setMod("phosphor", { glow: 0.8 });
+
+// custom palette colors replace the preset
+paxelRenderer.setMod("palette", {
+  preset: "gameboy",
+  colors: ["#0f380f", "#306230", "#8bac0f", "#9bbc0f"],
+  dithering: 0.25,
+});
+
+// pass colors: undefined to return to the preset
+paxelRenderer.setMod("palette", { colors: undefined });
+
+// baseline look, same particles and colors
+paxelRenderer.setMod("plain");
+```
+
+`setMod` also works before `init()` and while playback is stopped; it redraws immediately. A different mod starts from its defaults plus the options passed in that call and never rewinds positions, colors or playback time.
+
+Shader mods change only the look: particle colors and positions stay untouched, so returning to `plain` restores the original appearance at once.
+
+| Mod | Options (default) |
+|---|---|
+| `plain` | none — baseline look |
+| `palette` | `preset` (`"pico8"`; also `"gameboy"`, `"cga"`, `"mono"`), `colors` (1–16 hex or RGB strings, overrides the preset), `dithering` (`0.5`, 0–1) |
+| `lcd` | `gap` (`0.18`, 0–0.45) |
+| `crt` | `scanlines` (`0.35`), `vignette` (`0.25`), `flicker` (`0.05`), `curvature` (`0`, 0–0.5) |
+| `phosphor` | `persistenceMs` (`600`, 50–5000), `glow` (`0.5`, 0–1), `maxTrailParticles` (`2048`, 64–16384) |
+
+Numeric options are clamped to their ranges; `NaN`, wrong types and invalid presets or colors are rejected. `phosphor` leaves render-only afterimages at previous positions: they decay over `persistenceMs` and are cleared by `reset()` or by switching away from the mod.
+
+`u_time` follows active playback: it starts at zero, advances only while running, pauses without jumping and returns to zero on `reset()`.
+
 ### 👾 Physics
 One of the coolest things you can do is to make static objects
 start moving, like a magician, or nowadays like animators.
 
-The frameworks supports an **animation loop** that can be controlled
+The framework supports a **fixed-step loop** that can be controlled
 as you like using three methods.
 
 ```typescript
 paxelRenderer.start(); // start physics simulation
 paxelRenderer.stop(); // stop physics simulation
-paxelRenderer.reset(); // restart physics simulation from original positions
+paxelRenderer.reset(); // rewind: restore positions and brightness, unfreeze and show every particle, clear trails and playback time
 ```
 
 But playing a physics simulation will involve to register **forces**
@@ -198,12 +253,12 @@ the **vector** which will be **added to the position** of the layers. Only the *
 that are **subscribed to the force** will be impacted when playing the simulation.
 
 ```typescript
-// this will create a force in the simulation with the specificed vector and a name
+// this will create a force in the simulation with the specified vector and a name
 const force = {
   x: 1,
   y: 0
 };
-paxelRenderer.createForce(force.name, force);
+paxelRenderer.createForce("wind", force);
 
 // create a layer or register one yet created to the force
 const movingLayer = "moving-layer"
@@ -218,7 +273,7 @@ a **restart** for all the pixels involved, that will return to the **original po
 like in an animation cycle.
 
 ```typescript
-// maxFps set to 30
+// target FPS (15 by default); setFPS above the default 60 cap is rejected with a warning
 let fps = 15;
 paxelRenderer.setFPS(fps);
 

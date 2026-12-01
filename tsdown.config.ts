@@ -3,7 +3,7 @@ import { defineConfig, type UserConfig } from 'tsdown'
 const SHARED_CONFIG: UserConfig = {
   entry: './src/index.ts',
   dts: true,
-  outDir: './dist',
+  outDir: './build',
   clean: true,
   format: "esm",
   platform: "browser",

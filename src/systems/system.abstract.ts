@@ -7,7 +7,6 @@ export type SystemName = typeof SYSTEMS[number];
 abstract class SystemAbstract implements ISystem {
   registry: Map<string, ILayerInstance> = new Map();
 
-  abstract init(): void
   abstract update(time: number): void
 
   constructor() { }

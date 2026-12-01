@@ -1,4 +1,12 @@
-//#region src/utils/webgl.ts
+// src/utils/log.ts
+const warn = (...args) => {
+	console.warn(...args);
+};
+const error = (...args) => {
+	console.error(...args);
+};
+
+// src/utils/webgl.ts
 function resizeCanvasToDisplaySize(canvas) {
 	const displayWidth = canvas.clientWidth;
 	const displayHeight = canvas.clientHeight;
@@ -61,7 +69,7 @@ function parseColorRGBA(color) {
 		} else {
 			const numMatch = color.match(/^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/);
 			if (!numMatch) {
-				console.error(`Color format not valid: "${color}"`);
+				error(`Color format not valid: "${color}"`);
 				return new Float32Array([
 					1,
 					1,
@@ -89,7 +97,6 @@ const loadShader = (gl, source, type) => {
 	gl.compileShader(shader);
 	if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
 		const errorMsg = `An error occurred compiling the shaders: ${gl.getShaderInfoLog(shader)}`;
-		console.error(errorMsg);
 		gl.deleteShader(shader);
 		throw new Error(errorMsg);
 	}
@@ -104,14 +111,12 @@ const createGraphicProgram = (gl, params) => {
 	gl.linkProgram(shaderProgram);
 	if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
 		const errorMsg = `Unable to initialize the shader program: ${gl.getProgramInfoLog(shaderProgram)}`;
-		console.error(errorMsg);
 		throw new Error(errorMsg);
 	}
 	return shaderProgram;
 };
 
-//#endregion
-//#region src/entities/particle/index.ts
+// src/entities/particle/index.ts
 var PaxelParticle = class {
 	get id() {
 		return this._id;
@@ -128,6 +133,9 @@ var PaxelParticle = class {
 	get visible() {
 		return this._visible;
 	}
+	get brightness() {
+		return this._brightness;
+	}
 	get position() {
 		return this._position;
 	}
@@ -138,6 +146,8 @@ var PaxelParticle = class {
 		this.color = "#ffffff";
 		this._freezed = false;
 		this._visible = true;
+		this._brightness = 1;
+		this._originalBrightness = 1;
 		this._velocity = {
 			x: 0,
 			y: 0
@@ -148,12 +158,20 @@ var PaxelParticle = class {
 		this.width = data.width;
 		this.height = data.height;
 		if (data?.color) this.color = data.color;
+		if (data.brightness !== void 0) {
+			this.setBrightness(data.brightness);
+			this._originalBrightness = this._brightness;
+		}
 	}
 	setPosition(x, y) {
 		this._position = {
 			x,
 			y
 		};
+	}
+	setSize(width, height) {
+		this.width = width;
+		this.height = height;
 	}
 	getColor() {
 		return this.color;
@@ -174,13 +192,20 @@ var PaxelParticle = class {
 	setVisible(visible) {
 		this._visible = visible;
 	}
+	setBrightness(value) {
+		if (!Number.isFinite(value)) return;
+		this._brightness = Math.min(1, Math.max(0, value));
+	}
+	restoreOriginalBrightness() {
+		this._brightness = this._originalBrightness;
+		return this._brightness;
+	}
 	getUuid() {
 		return `${Date.now().toString(36) + Math.random().toString(36).slice(2, 7)}`;
 	}
 };
 
-//#endregion
-//#region src/controllers/grid-controller.ts
+// src/controllers/grid-controller.ts
 var GridController = class {
 	get motionParticles() {
 		return this.drawLayer.particles;
@@ -270,7 +295,7 @@ var GridController = class {
 		const cellIndex = this.getCellIndex(row, col);
 		const cell = this.drawLayer.particles[cellIndex];
 		if (!cell) {
-			console.error("Cannot find cell at pos: row - col ", row, col);
+			error("Cannot find cell at pos: row - col ", row, col);
 			return;
 		}
 		if (cell.getColor() !== data.color) cell.setColor(data.color);
@@ -280,11 +305,9 @@ var GridController = class {
 		return this.drawLayer.lookup.get(positionKey) ?? -1;
 	}
 	getCellGridPosition(x, y) {
-		const row = Math.floor(y / this.cellSize);
-		const column = Math.floor(x / this.cellSize);
 		return {
-			row,
-			column
+			row: Math.floor(y / this.cellSize),
+			column: Math.floor(x / this.cellSize)
 		};
 	}
 	posKey(x, y) {
@@ -292,8 +315,426 @@ var GridController = class {
 	}
 };
 
-//#endregion
-//#region src/systems/system.abstract.ts
+// src/entities/layer/index.ts
+var Layer = class {
+	constructor(params) {
+		this.particles = [];
+		this.lookup = /* @__PURE__ */ new Map();
+		this.visible = true;
+		this._id = this.getUuid();
+		this.name = params.name;
+		this.visible = params.visible;
+		this.particles = params.particles;
+	}
+	getUuid() {
+		return `${Date.now().toString(36) + Math.random().toString(36).slice(2, 7)}`;
+	}
+};
+
+// src/controllers/layers-controller.ts
+var LayersController = class {
+	constructor() {
+		this.layers = [];
+		this.lookup = /* @__PURE__ */ new Map();
+		this.active = "";
+	}
+	list() {
+		return this.layers.map((layer) => layer.name);
+	}
+	getAll() {
+		return this.layers;
+	}
+	create(name) {
+		if (this.layers.length === 0) this.setActive(name);
+		const layer = new Layer({
+			name,
+			particles: [],
+			visible: true
+		});
+		this.layers.push(layer);
+		this.lookup.set(name, this.layers.length - 1);
+		return layer;
+	}
+	drop(name) {
+		const dropLayerIndex = this.lookup.get(name) ?? -1;
+		if (dropLayerIndex >= 0) {
+			this.layers.splice(dropLayerIndex, 1);
+			this.updateIndexesLookup(dropLayerIndex);
+			this.lookup.delete(name);
+			return dropLayerIndex;
+		} else {
+			error("Cannot find layer: ", name);
+			return -1;
+		}
+	}
+	updateIndexesLookup(fromLayerIndex) {
+		this.lookup.forEach((layerIndex, layerName) => {
+			if (layerIndex > fromLayerIndex) this.lookup.set(layerName, --layerIndex);
+		});
+	}
+	changeOrder(name, toIndex) {
+		const fromIndex = this.layers.findIndex((layer) => layer.name === name);
+		if (fromIndex === -1) return;
+		if (toIndex < 0 || toIndex >= this.layers.length) return;
+		if (fromIndex === toIndex) return;
+		const layer = this.layers[fromIndex];
+		if (fromIndex < toIndex) for (let i = fromIndex; i < toIndex; i++) this.layers[i] = this.layers[i + 1];
+		else for (let i = fromIndex; i > toIndex; i--) this.layers[i] = this.layers[i - 1];
+		this.layers[toIndex] = layer;
+		this.rebuildLookup();
+	}
+	rebuildLookup() {
+		this.lookup.clear();
+		this.layers.forEach((layer, index) => {
+			this.lookup.set(layer.name, index);
+		});
+	}
+	getByIndex(index) {
+		return this.layers[index];
+	}
+	getById(_id) {
+		const index = this.layers.findIndex((l) => l._id === _id);
+		if (index >= 0) return this.layers[index];
+	}
+	getByName(name) {
+		const layerIndex = this.lookup.get(name) ?? -1;
+		if (layerIndex >= 0) return this.layers[layerIndex];
+	}
+	clearAll() {
+		this.layers.forEach((layer) => {
+			layer.lookup.clear();
+			layer.particles = [];
+		});
+	}
+	resizeParticles(width, height) {
+		this.layers.forEach((layer) => {
+			layer.particles.forEach((particle) => {
+				particle.setSize(width, height);
+			});
+		});
+	}
+	clear(name) {
+		const layer = this.getByName(name);
+		if (layer) {
+			layer.lookup.clear();
+			layer.particles = [];
+		} else error("Cannot clear layer: ", name);
+	}
+	setActive(name) {
+		this.active = name;
+	}
+	setVisible(name, visible) {
+		const layer = this.getByName(name);
+		if (layer) layer.visible = visible;
+	}
+	getActive() {
+		return this.getByName(this.active);
+	}
+	getParticles(filterOptions) {
+		return this.layers.reduce((acc, layer) => {
+			const name = layer.name;
+			const notVisible = !this.isVisible(layer);
+			let include = true;
+			let exclude = false;
+			if (filterOptions?.excludeLayers) exclude = filterOptions.excludeLayers.includes(name) ? true : false;
+			if (filterOptions?.includeLayers) include = filterOptions.includeLayers.includes(name) ? true : false;
+			if (notVisible || !include || exclude) return acc;
+			acc = [...acc, ...layer.particles.filter((particle) => particle.visible)];
+			return acc;
+		}, []);
+	}
+	isVisible(layer) {
+		return layer.visible;
+	}
+};
+
+// src/mods/definition.ts
+/** Erases the option type for registry storage; the typed contract is enforced here. */
+function defineMod(definition) {
+	return definition;
+}
+
+// src/mods/shaders/instanced.ts
+const instancedVertex = `#version 300 es
+  layout(location=0) in vec2 a_unit;
+  layout(location=1) in vec2 a_offset;
+  layout(location=2) in vec4 a_color;
+  layout(location=3) in vec2 a_size;
+  layout(location=4) in float a_brightness;
+
+  uniform mat4 u_projection;
+  out vec4 v_color;
+  out float v_brightness;
+  out vec2 v_uv;
+
+  void main() {
+    vec2 pos = a_offset + a_unit * a_size;
+    gl_Position = u_projection * vec4(pos, 0.0, 1.0);
+    v_color = a_color;
+    v_brightness = a_brightness;
+    v_uv = a_unit;
+  }
+`.trim();
+
+// src/mods/plain/shaders.ts
+/**
+* Baseline mod shader. It preserves the pre-mod look while using the
+* Phase 2 instance contract: per-particle size and brightness.
+*/
+const plainShader = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    out vec4 outColor;
+
+    void main() {
+      outColor = v_color * v_brightness;
+    }
+  `.trim()
+};
+
+// src/mods/plain/index.ts
+const plainMod = defineMod({
+	name: "plain",
+	defaultOptions: {},
+	shaders: plainShader,
+	normalizeOptions: () => ({}),
+	uniforms: () => []
+});
+
+// src/renderer/graphics-api/instance-data.ts
+/**
+* Packs particles into the GPU instance contract:
+* position vec2, color vec4, size vec2, brightness float.
+*/
+function createInstanceData(particles) {
+	const count = particles.length;
+	const positions = new Float32Array(count * 2);
+	const colors = new Float32Array(count * 4);
+	const sizes = new Float32Array(count * 2);
+	const brightnesses = new Float32Array(count);
+	for (let i = 0; i < count; i += 1) {
+		const particle = particles[i];
+		const color = particle.getParsedColor();
+		positions[i * 2] = particle.position.x;
+		positions[i * 2 + 1] = particle.position.y;
+		colors[i * 4] = color[0];
+		colors[i * 4 + 1] = color[1];
+		colors[i * 4 + 2] = color[2];
+		colors[i * 4 + 3] = color[3];
+		sizes[i * 2] = particle.size.x;
+		sizes[i * 2 + 1] = particle.size.y;
+		brightnesses[i] = particle.brightness;
+	}
+	return {
+		positions,
+		colors,
+		sizes,
+		brightnesses
+	};
+}
+
+// src/renderer/graphics-api/webgl-canvas.ts
+var WebGlCanvasApi = class {
+	get inited() {
+		return this._inited;
+	}
+	constructor(canvas, options) {
+		this.canvas = canvas;
+		this.options = options;
+		this.renderPixelProgram = null;
+		this.uProjectionMatrix = null;
+		this.uTime = null;
+		this.uResolution = null;
+		this.modUniformLocations = /* @__PURE__ */ new Map();
+		this.type = "webgl";
+		this._inited = false;
+		this.canExport = false;
+		this.backgroundColor = "";
+		this.canExport = this.options.canExport;
+		this.initWebGlContext();
+		this.createBuffers();
+		if (!this.setMod(plainMod, plainMod.normalizeOptions({}))) throw new Error("Cannot initialize the plain mod");
+		this.bindBuffers();
+		this._inited = true;
+	}
+	setMod(definition, options) {
+		if (this.activeDefinition?.name === definition.name) return true;
+		let program;
+		try {
+			program = createGraphicProgram(this.gl, definition.shaders);
+		} catch (cause) {
+			error("Cannot apply mod:", definition.name, cause instanceof Error ? cause.message : cause);
+			return false;
+		}
+		const previousProgram = this.renderPixelProgram;
+		const projection = this.gl.getUniformLocation(program, "u_projection");
+		const time = this.gl.getUniformLocation(program, "u_time");
+		const resolution = this.gl.getUniformLocation(program, "u_resolution");
+		const sampleFrame = {
+			timeSeconds: 0,
+			resolution: {
+				x: this.gl.drawingBufferWidth,
+				y: this.gl.drawingBufferHeight
+			}
+		};
+		const uniformLocations = /* @__PURE__ */ new Map();
+		definition.uniforms(options, sampleFrame).forEach((uniform) => {
+			const location = this.gl.getUniformLocation(program, uniform.name);
+			if (location !== null) uniformLocations.set(uniform.name, location);
+		});
+		this.renderPixelProgram = program;
+		this.uProjectionMatrix = projection;
+		this.uTime = time;
+		this.uResolution = resolution;
+		this.modUniformLocations = uniformLocations;
+		this.activeDefinition = definition;
+		if (previousProgram) this.gl.deleteProgram(previousProgram);
+		return true;
+	}
+	draw(gridOptions, cells, timeSeconds, mod) {
+		const gl = this.gl;
+		gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+		if (this.backgroundColor) {
+			const [r, g, b, a] = parseColorRGBA(this.backgroundColor);
+			gl.clearColor(r, g, b, a);
+		}
+		gl.clear(gl.COLOR_BUFFER_BIT);
+		const { positions, colors, sizes, brightnesses } = createInstanceData(cells);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, colors, gl.DYNAMIC_DRAW);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, sizes, gl.DYNAMIC_DRAW);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, brightnesses, gl.DYNAMIC_DRAW);
+		gl.useProgram(this.renderPixelProgram);
+		const { cellSize, rows, columns } = gridOptions;
+		const gridWidth = cellSize * columns;
+		const gridHeight = cellSize * rows;
+		const orthoMatrix = this.getOrtographicMatrix(gridWidth, gridHeight);
+		if (this.uProjectionMatrix !== null) gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
+		if (this.uTime !== null) gl.uniform1f(this.uTime, timeSeconds);
+		if (this.uResolution !== null) gl.uniform2f(this.uResolution, gl.drawingBufferWidth, gl.drawingBufferHeight);
+		this.applyModUniforms(mod, timeSeconds);
+		this.applyRenderState(mod.definition);
+		gl.bindVertexArray(this.vao);
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, cells.length);
+		gl.bindVertexArray(null);
+	}
+	resize() {
+		resizeCanvasToDisplaySize(this.gl.canvas);
+		this.gl.viewport(0, 0, this.gl.drawingBufferWidth, this.gl.drawingBufferHeight);
+	}
+	applyModUniforms(mod, timeSeconds) {
+		const frame = {
+			timeSeconds,
+			resolution: {
+				x: this.gl.drawingBufferWidth,
+				y: this.gl.drawingBufferHeight
+			}
+		};
+		mod.definition.uniforms(mod.options, frame).forEach((uniform) => {
+			const location = this.modUniformLocations.get(uniform.name);
+			if (!location) return;
+			this.applyUniform(uniform, location);
+		});
+	}
+	applyUniform(uniform, location) {
+		const gl = this.gl;
+		switch (uniform.type) {
+			case "1f":
+				gl.uniform1f(location, uniform.value);
+				break;
+			case "2f":
+				gl.uniform2f(location, uniform.value[0], uniform.value[1]);
+				break;
+			case "3f":
+				gl.uniform3f(location, uniform.value[0], uniform.value[1], uniform.value[2]);
+				break;
+			case "4f":
+				gl.uniform4f(location, uniform.value[0], uniform.value[1], uniform.value[2], uniform.value[3]);
+				break;
+			case "4fv": gl.uniform4fv(location, uniform.value);
+		}
+	}
+	applyRenderState(definition) {
+		if (definition.blend) {
+			this.gl.enable(this.gl.BLEND);
+			this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
+			return;
+		}
+		this.gl.disable(this.gl.BLEND);
+	}
+	initWebGlContext() {
+		this.gl = this.canvas.getContext("webgl2", {
+			alpha: true,
+			preserveDrawingBuffer: this.canExport
+		});
+		if (!this.gl) error("Cannot initialize webgl context");
+		this.gl.clearColor(0, 0, 0, 0);
+		this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+		this.resize();
+	}
+	getOrtographicMatrix(width, height) {
+		return createOrthoMatrix(0, width, height, 0);
+	}
+	createBuffers() {
+		this.vao = this.gl.createVertexArray();
+		this.quadVBO = this.gl.createBuffer();
+		this.posVBO = this.gl.createBuffer();
+		this.colVBO = this.gl.createBuffer();
+		this.sizeVBO = this.gl.createBuffer();
+		this.brightnessVBO = this.gl.createBuffer();
+	}
+	bindBuffers() {
+		const gl = this.gl;
+		gl.bindVertexArray(this.vao);
+		const quadVerts = new Float32Array([
+			0,
+			0,
+			1,
+			0,
+			0,
+			1,
+			1,
+			0,
+			1,
+			1,
+			0,
+			1
+		]);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO);
+		gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
+		gl.enableVertexAttribArray(0);
+		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
+		gl.enableVertexAttribArray(1);
+		gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(1, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
+		gl.enableVertexAttribArray(2);
+		gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(2, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.sizeVBO);
+		gl.enableVertexAttribArray(3);
+		gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(3, 1);
+		gl.bindBuffer(gl.ARRAY_BUFFER, this.brightnessVBO);
+		gl.enableVertexAttribArray(4);
+		gl.vertexAttribPointer(4, 1, gl.FLOAT, false, 0, 0);
+		gl.vertexAttribDivisor(4, 1);
+		gl.bindVertexArray(null);
+	}
+};
+
+// src/systems/system.abstract.ts
 var SystemAbstract = class {
 	constructor() {
 		this.registry = /* @__PURE__ */ new Map();
@@ -318,52 +759,13 @@ var SystemAbstract = class {
 	}
 };
 
-//#endregion
-//#region src/systems/loop-system.ts
-var LoopSystem = class LoopSystem extends SystemAbstract {
-	init() {
-		if (this.loopTimer <= 0) this.reset();
-	}
-	update(time) {
-		this.loopTimer -= time;
-	}
-	checkLoop() {
-		if (this.loopTimer > 0) return false;
-		this.registry.forEach((layer) => {
-			this.loop(layer);
-		});
-		this.reset();
-		return true;
-	}
-	reset() {
-		this.loopTimer = this.loopAfter;
-	}
-	setLoopAfter(after) {
-		this.loopAfter = after;
-	}
-	loop(layer) {
-		layer.particles.forEach((particle) => {
-			particle.restoreOriginalPosition();
-			particle.setFreeze(false);
-			particle.setVisible(true);
-		});
-	}
-	constructor() {
+// src/systems/collision-system.ts
+var CollisionSystem = class extends SystemAbstract {
+	constructor(_options = {}) {
 		super();
-		this.loopAfter = 2e3;
-		this.loopTimer = 0;
+		this.collisionLayers = /* @__PURE__ */ new Map();
 	}
-	static get instance() {
-		if (!LoopSystem._instance) LoopSystem._instance = new LoopSystem();
-		return LoopSystem._instance;
-	}
-};
-
-//#endregion
-//#region src/systems/collision-system.ts
-var CollisionSystem = class CollisionSystem extends SystemAbstract {
-	init() {}
-	update(time) {}
+	update(_time) {}
 	getLayerCollisionOptions(layer) {
 		return this.collisionLayers.get(layer);
 	}
@@ -422,10 +824,7 @@ var CollisionSystem = class CollisionSystem extends SystemAbstract {
 			case "loop":
 				particle.restoreOriginalPosition();
 				break;
-			case "freeze":
-				particle.setFreeze(true);
-				break;
-			default: break;
+			case "freeze": particle.setFreeze(true);
 		}
 	}
 	checkBoundsCollision(canvas, layer, particle, position) {
@@ -441,7 +840,7 @@ var CollisionSystem = class CollisionSystem extends SystemAbstract {
 			} else if (layerCollisionOptions?.loopOnCollision) particle.restoreOriginalPosition();
 			else if (layerCollisionOptions?.stopOnBounds) {
 				const canvasMeasures = this.getCanvasMeasures(canvas);
-				if (outBottom) particle.setPosition(position.x, canvasMeasures.bottom - particle.size.x);
+				if (outBottom) particle.setPosition(position.x, canvasMeasures.bottom - particle.size.y);
 				else if (outTop) particle.setPosition(position.x, canvasMeasures.top);
 				else if (outLeft) particle.setPosition(canvasMeasures.left, position.y);
 				else if (outRight) particle.setPosition(canvasMeasures.right - particle.size.x, position.y);
@@ -459,72 +858,74 @@ var CollisionSystem = class CollisionSystem extends SystemAbstract {
 			bottom: canvas.height
 		};
 	}
-	constructor() {
-		super();
-		this.collisionLayers = /* @__PURE__ */ new Map();
-	}
-	static get instance() {
-		if (!CollisionSystem._instance) CollisionSystem._instance = new CollisionSystem();
-		return CollisionSystem._instance;
-	}
 };
 
-//#endregion
-//#region src/systems/force-system.ts
-var ForceSystem = class ForceSystem extends SystemAbstract {
-	init() {}
-	update(time) {}
+// src/systems/force-system.ts
+var ForceSystem = class extends SystemAbstract {
+	constructor(_options = {}) {
+		super();
+		this.forces = [];
+		this.forcesOnLayers = /* @__PURE__ */ new Map();
+	}
+	update(_time) {}
 	clear() {
 		this.forces = [];
+		this.forcesOnLayers.clear();
 	}
 	addForceToLayer(layer, forceName) {
 		const force = this.getForceByName(forceName);
-		if (force) {
-			const layerForces = this.getForcesOnLayer(layer);
-			this.forcesOnLayers.set(layer, Array.from(new Set([...layerForces, force])));
-		}
+		if (!force) return;
+		const layerForces = this.getForcesOnLayer(layer);
+		if (layerForces.includes(force)) return;
+		this.forcesOnLayers.set(layer, [...layerForces, force]);
 	}
 	removeForceFromLayer(layer, forceName) {
-		const layerForces = this.getForcesOnLayer(layer);
-		const forceIndex = layerForces.findIndex((f) => f.name === forceName);
-		if (forceIndex >= 0) {
-			layerForces.splice(forceIndex, 1);
-			this.forcesOnLayers.set(layer, layerForces);
-		}
+		const nextForces = this.getForcesOnLayer(layer).filter((force) => force.name !== forceName);
+		if (nextForces.length > 0) this.forcesOnLayers.set(layer, nextForces);
+		else this.forcesOnLayers.delete(layer);
 	}
 	getForcesOnLayer(layer) {
 		return this.forcesOnLayers.get(layer) || [];
 	}
 	getLayerForcesResult(layer) {
-		const forces = this.getForcesOnLayer(layer);
-		const zeroForce = {
-			x: 0,
-			y: 0
-		};
-		return forces?.reduce((result, force) => {
+		return this.getForcesOnLayer(layer).reduce((result, force) => {
 			result.x += force.intensity.x;
 			result.y += force.intensity.y;
 			return result;
-		}, zeroForce) ?? zeroForce;
+		}, {
+			x: 0,
+			y: 0
+		});
 	}
 	getForceByName(forceName) {
-		const searched = this.forces.find((f) => f.name === forceName);
-		if (!searched) console.warn("Cannot find force with name:", searched);
-		return searched;
+		return this.forces.find((force) => force.name === forceName);
 	}
+	/**
+	* Registers a force, updating it in place when the name already exists.
+	* Layer associations hold the force object, so replacing it would detach
+	* the update from the layers that already use it.
+	*/
 	upsertForce(name, intensity) {
+		const existing = this.getForceByName(name);
+		if (existing) {
+			existing.intensity = intensity;
+			return;
+		}
 		this.forces.push({
 			name,
 			intensity
 		});
 	}
 	removeForce(name) {
-		const removeIndex = this.forces.findIndex((f) => f.name === name);
-		if (removeIndex >= 0) {
-			this.forces.splice(removeIndex, 1);
-			return removeIndex;
-		}
-		return -1;
+		const removeIndex = this.forces.findIndex((force) => force.name === name);
+		if (removeIndex < 0) return -1;
+		const [removed] = this.forces.splice(removeIndex, 1);
+		this.forcesOnLayers.forEach((layerForces, layer) => {
+			const nextForces = layerForces.filter((force) => force !== removed);
+			if (nextForces.length > 0) this.forcesOnLayers.set(layer, nextForces);
+			else this.forcesOnLayers.delete(layer);
+		});
+		return removeIndex;
 	}
 	applyForceToParticle(forceIntensity, particle) {
 		const appliedForce = this.computeForce(particle, forceIntensity);
@@ -545,303 +946,755 @@ var ForceSystem = class ForceSystem extends SystemAbstract {
 			y: particle.size.y * force.y
 		};
 	}
-	constructor() {
+};
+
+// src/systems/loop-system.ts
+const DEFAULT_LOOP_AFTER_MS = 2e3;
+var LoopSystem = class extends SystemAbstract {
+	constructor(options = {}) {
 		super();
-		this.forces = [];
-		this.forcesOnLayers = /* @__PURE__ */ new Map();
+		this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+		this.loopTimer = this.loopAfter;
 	}
-	static get instance() {
-		if (!ForceSystem._instance) ForceSystem._instance = new ForceSystem();
-		return ForceSystem._instance;
+	update(time) {
+		this.loopTimer -= time;
+	}
+	checkLoop() {
+		if (this.loopTimer > 0) return false;
+		this.registry.forEach((layer) => {
+			this.loop(layer);
+		});
+		this.resetTimer();
+		return true;
+	}
+	/**
+	* Restarts the loop countdown without touching particles.
+	* Playback rewind lives in Simulation.reset().
+	*/
+	resetTimer() {
+		this.loopTimer = this.loopAfter;
+	}
+	setLoopAfter(after) {
+		this.loopAfter = after;
+	}
+	loop(layer) {
+		layer.particles.forEach((particle) => {
+			particle.restoreOriginalPosition();
+			particle.setFreeze(false);
+			particle.setVisible(true);
+		});
 	}
 };
 
-//#endregion
-//#region src/entities/layer/index.ts
-var Layer = class {
-	constructor(params) {
-		this.particles = [];
-		this.lookup = /* @__PURE__ */ new Map();
-		this.visible = true;
-		this._id = this.getUuid();
-		this.name = params.name;
-		this.visible = params.visible;
-		this.particles = params.particles;
+// src/simulation/simulation.ts
+const MAX_DELTA_MS = 200;
+const MAX_ACCUMULATED_MS = 250;
+const DEFAULT_TARGET_FPS = 15;
+const DEFAULT_MAX_FPS = 60;
+/**
+* Advances time: fixed-step loop, one instance-owned set of systems and the
+* per-step physics over particles. Drawing is delegated to the context through
+* the onFrame invalidation hook; the simulation never imports the renderer.
+*/
+var Simulation = class {
+	get isRunning() {
+		return this.running;
 	}
-	getUuid() {
-		return `${Date.now().toString(36) + Math.random().toString(36).slice(2, 7)}`;
+	/** Active playback seconds since the last reset; drives u_time. */
+	get playbackTimeSeconds() {
+		return this.elapsedMs / 1e3;
 	}
-};
-
-//#endregion
-//#region src/controllers/layers-controller.ts
-var LayersController = class {
-	constructor() {
-		this.layers = [];
-		this.lookup = /* @__PURE__ */ new Map();
-		this.active = "";
-	}
-	list() {
-		return this.layers.map((layer) => layer.name);
-	}
-	getAll() {
-		return this.layers;
-	}
-	create(name) {
-		if (this.layers.length === 0) this.setActive(name);
-		const layer = new Layer({
-			name,
-			particles: [],
-			visible: true
-		});
-		this.layers.push(layer);
-		this.lookup.set(name, this.layers.length - 1);
-		return layer;
-	}
-	drop(name) {
-		const dropLayerIndex = this.lookup.get(name) ?? -1;
-		if (dropLayerIndex >= 0) {
-			this.layers.splice(dropLayerIndex, 1);
-			this.updateIndexesLookup(dropLayerIndex);
-			this.lookup.delete(name);
-			return dropLayerIndex;
-		} else {
-			console.error("Cannot find layer: ", name);
-			return -1;
-		}
-	}
-	updateIndexesLookup(fromLayerIndex) {
-		this.lookup.forEach((layerIndex, layerName) => {
-			if (layerIndex > fromLayerIndex) this.lookup.set(layerName, --layerIndex);
-		});
-	}
-	changeOrder(name, toIndex) {
-		const fromIndex = this.layers.findIndex((layer$1) => layer$1.name === name);
-		if (fromIndex === -1) return;
-		if (toIndex < 0 || toIndex >= this.layers.length) return;
-		if (fromIndex === toIndex) return;
-		const layer = this.layers[fromIndex];
-		if (fromIndex < toIndex) for (let i = fromIndex; i < toIndex; i++) this.layers[i] = this.layers[i + 1];
-		else for (let i = fromIndex; i > toIndex; i--) this.layers[i] = this.layers[i - 1];
-		this.layers[toIndex] = layer;
-	}
-	getByIndex(index) {
-		return this.layers[index];
-	}
-	getById(_id) {
-		const index = this.layers.findIndex((l) => l._id === _id);
-		if (index >= 0) return this.layers[index];
-	}
-	getByName(name) {
-		const layerIndex = this.lookup.get(name) ?? -1;
-		if (layerIndex >= 0) return this.layers[layerIndex];
-		else {
-			console.warn("Cannot find layer: ", name);
-			return;
-		}
-	}
-	clearAll() {
-		this.layers.forEach((layer) => {
-			layer.lookup.clear();
-			layer.particles = [];
-		});
-	}
-	clear(name) {
-		const layer = this.getByName(name);
-		if (layer) {
-			layer.lookup.clear();
-			layer.particles = [];
-		} else console.error("Cannot clear layer: ", name);
-	}
-	setActive(name) {
-		this.active = name;
-	}
-	setVisible(name, visible) {
-		const layer = this.getByName(name);
-		if (layer) layer.visible = visible;
-	}
-	getActive() {
-		return this.getByName(this.active);
-	}
-	getParticles(filterOptions) {
-		return this.layers.reduce((acc, layer) => {
-			const name = layer.name;
-			const notVisible = !this.isVisible(layer);
-			let include = true;
-			let exclude = false;
-			if (filterOptions?.excludeLayers) exclude = filterOptions.excludeLayers.includes(name) ? true : false;
-			if (filterOptions?.includeLayers) include = filterOptions.includeLayers.includes(name) ? true : false;
-			if (notVisible || !include || exclude) return acc;
-			acc = [...acc, ...layer.particles.filter((particle) => particle.visible)];
-			return acc;
-		}, []);
-	}
-	isVisible(layer) {
-		return layer.visible;
-	}
-};
-
-//#endregion
-//#region src/shaders/instanced-pixels/index.ts
-function shaders() {
-	return {
-		fragment: `#version 300 es
-      precision mediump float;
-
-      in vec4 v_color;
-      out vec4 outColor;
-
-      void main() {
-        outColor = v_color;
-      }
-    `.trim(),
-		vertex: `#version 300 es
-      layout(location=0) in vec2 a_unit;
-      layout(location=1) in vec2 a_offset;
-      layout(location=2) in vec4 a_color;
-
-      uniform mat4 u_projection;
-      uniform float u_size;
-      out vec4 v_color;
-
-      void main() {
-        vec2 pos = a_unit * u_size + a_offset;
-        gl_Position = u_projection * vec4(pos, 0.0, 1.0);
-        v_color = a_color;
-      }
-    `.trim()
-	};
-}
-
-//#endregion
-//#region src/renderer/graphics-api/webgl-canvas.ts
-var WebGlCanvasApi = class {
-	get inited() {
-		return this._inited;
-	}
-	constructor(canvas, options) {
-		this.canvas = canvas;
-		this.options = options;
-		this.type = "webgl";
-		this._inited = false;
-		this.canExport = false;
-		this.backgroundColor = "";
-		this.canExport = this.options.canExport;
-		this.initWebGlContext();
-		const { fragment, vertex } = shaders();
-		this.renderPixelProgram = createGraphicProgram(this.gl, {
-			vertex,
-			fragment
-		});
-		this.createBuffers();
-		this.bindBuffers();
-		this._inited = true;
-	}
-	draw(gridOptions, cells) {
-		const gl = this.gl;
-		gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-		if (this.backgroundColor) {
-			const [r, g, b, a] = parseColorRGBA(this.backgroundColor);
-			gl.clearColor(r, g, b, a);
-		}
-		gl.clear(gl.COLOR_BUFFER_BIT);
-		const posData = new Float32Array(cells.length * 2);
-		const colData = new Float32Array(cells.length * 16);
-		for (let i = 0; i < cells.length; i++) {
-			const cell = cells[i];
-			posData[i * 2] = cell.position.x;
-			posData[i * 2 + 1] = cell.position.y;
-			const color = cell.getParsedColor();
-			colData[i * 4] = color[0];
-			colData[i * 4 + 1] = color[1];
-			colData[i * 4 + 2] = color[2];
-			colData[i * 4 + 3] = color[3];
-		}
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
-		gl.bufferData(gl.ARRAY_BUFFER, posData, gl.DYNAMIC_DRAW);
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
-		gl.bufferData(gl.ARRAY_BUFFER, colData, gl.DYNAMIC_DRAW);
-		gl.useProgram(this.renderPixelProgram);
-		const { cellSize, rows } = gridOptions;
-		gl.uniform1f(this.uCellSize, cellSize);
-		const gridSize = cellSize * rows;
-		const orthoMatrix = this.getOrtographicMatrix(gridSize);
-		this.gl.uniformMatrix4fv(this.uProjectionMatrix, false, orthoMatrix);
-		gl.bindVertexArray(this.vao);
-		gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, cells.length);
-		gl.bindVertexArray(null);
-	}
-	resize() {
-		resizeCanvasToDisplaySize(this.gl.canvas);
-		this.gl.viewport(0, 0, this.gl.canvas.width, this.gl.canvas.height);
-	}
-	initWebGlContext() {
-		this.gl = this.canvas.getContext("webgl2", {
-			alpha: true,
-			preserveDrawingBuffer: this.canExport
-		});
-		if (!this.gl) console.error("Cannot initialize webgl context");
-		this.gl.clearColor(0, 0, 0, 0);
-		this.gl.clear(this.gl.COLOR_BUFFER_BIT);
-		this.resize();
-	}
-	getOrtographicMatrix(gridSize) {
-		return createOrthoMatrix(0, gridSize, gridSize, 0);
-	}
-	createBuffers() {
-		if (!this.renderPixelProgram) return;
-		this.vao = this.gl.createVertexArray();
-		this.quadVBO = this.gl.createBuffer();
-		this.posVBO = this.gl.createBuffer();
-		this.colVBO = this.gl.createBuffer();
-		this.uCellSize = this.gl.getUniformLocation(this.renderPixelProgram, "u_size");
-		this.uProjectionMatrix = this.gl.getUniformLocation(this.renderPixelProgram, "u_projection");
-	}
-	bindBuffers() {
-		const gl = this.gl;
-		gl.bindVertexArray(this.vao);
-		const quadVerts = new Float32Array([
-			0,
-			0,
-			1,
-			0,
-			0,
-			1,
-			1,
-			0,
-			1,
-			1,
-			0,
-			1
-		]);
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO);
-		gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
-		gl.enableVertexAttribArray(0);
-		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.posVBO);
-		gl.enableVertexAttribArray(1);
-		gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
-		gl.vertexAttribDivisor(1, 1);
-		gl.bindBuffer(gl.ARRAY_BUFFER, this.colVBO);
-		gl.enableVertexAttribArray(2);
-		gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
-		gl.vertexAttribDivisor(2, 1);
-		gl.bindVertexArray(null);
-	}
-};
-
-//#endregion
-//#region src/renderer/index.ts
-var PaxelRenderer = class {
-	get minFrameDuration() {
-		return 1e3 / this.maxFPS;
+	/** Render-only particles produced by the active mod companion. */
+	get modRenderParticles() {
+		return this.modCompanion?.getRenderParticles() ?? [];
 	}
 	get frameDuration() {
 		return 1e3 / this.targetFPS;
 	}
-	get isRunning() {
-		return this.running;
+	constructor(context, config = {}) {
+		this.context = context;
+		this.lastTime = 0;
+		this.accumulator = 0;
+		this.elapsedMs = 0;
+		this.loopFrameId = null;
+		this.running = false;
+		this.modCompanion = null;
+		this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
+		this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+		this.loopSystem = new LoopSystem(config.loop);
+		this.forceSystem = new ForceSystem(config.force);
+		this.collisionSystem = new CollisionSystem(config.collision);
 	}
+	start() {
+		if (this.running) return;
+		this.running = true;
+		this.lastTime = performance.now();
+		this.accumulator = 0;
+		this.loop();
+	}
+	stop() {
+		if (!this.running) return;
+		this.running = false;
+		if (this.loopFrameId !== null) {
+			cancelAnimationFrame(this.loopFrameId);
+			this.loopFrameId = null;
+		}
+	}
+	/**
+	* Rewinds playback: every particle on every layer returns to its origin and
+	* becomes visible and unfrozen, regardless of current visibility.
+	*/
+	reset() {
+		this.loopSystem.resetTimer();
+		this.context.layers.getAll().forEach((layer) => {
+			layer.particles.forEach((particle) => {
+				particle.restoreOriginalPosition();
+				particle.restoreOriginalBrightness();
+				particle.setFreeze(false);
+				particle.setVisible(true);
+			});
+		});
+		this.accumulator = 0;
+		this.elapsedMs = 0;
+		this.modCompanion?.reset(this.context.layers);
+		this.context.onFrame();
+	}
+	setFPS(fps) {
+		if (fps > this.maxFPS) {
+			warn("The max fps limit is set to", this.maxFPS);
+			return;
+		}
+		this.targetFPS = fps;
+	}
+	/** Drops a layer from every system, so a removed layer is no longer simulated. */
+	forgetLayer(layer) {
+		this.loopSystem.unregister(layer);
+		this.forceSystem.unregister(layer);
+		this.collisionSystem.unregister(layer);
+		this.modCompanion?.forgetLayer(layer);
+	}
+	/** Installs the active mod companion, deactivating the previous one. */
+	setModCompanion(companion) {
+		if (this.modCompanion === companion) return;
+		this.modCompanion?.deactivate(this.context.layers);
+		this.modCompanion = companion;
+	}
+	configureModCompanion(options) {
+		this.modCompanion?.configure(options);
+	}
+	loop(now) {
+		if (!this.running) return;
+		const currentTime = now ?? performance.now();
+		const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
+		this.lastTime = currentTime;
+		this.elapsedMs += dt;
+		this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
+		while (this.accumulator >= this.frameDuration) {
+			this.step(this.frameDuration);
+			this.accumulator -= this.frameDuration;
+		}
+		this.context.onFrame();
+		if (this.running) this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
+	}
+	/** One fixed tick: exactly one frame duration of simulated time. */
+	step(dt) {
+		this.loopSystem.update(dt);
+		const layers = this.context.layers.getAll();
+		for (const layer of layers) {
+			if (!layer.visible) continue;
+			const isForceEnabled = this.forceSystem.isRegistered(layer);
+			const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
+			const totalLayerForce = isForceEnabled ? this.forceSystem.getLayerForcesResult(layer) : void 0;
+			const collisionOptions = isCollisionEnabled ? this.collisionSystem.getLayerCollisionOptions(layer) : void 0;
+			const collidersLayers = isCollisionEnabled ? this.collisionSystem.getLayerColliders(layer) : [];
+			const collidersParticles = collidersLayers.length > 0 ? this.context.layers.getParticles({ includeLayers: collidersLayers }) : [];
+			for (const particle of layer.particles) {
+				if (particle.isFreezed) continue;
+				let updatePos = { ...particle.position };
+				if (totalLayerForce) updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
+				if (isCollisionEnabled) {
+					if (collisionOptions?.stopOnBounds) {
+						if (this.collisionSystem.checkBoundsCollision(this.context.canvas, layer, particle, updatePos)) {
+							this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
+							continue;
+						}
+					}
+					let isParticleCollision = false;
+					for (const colliderParticle of collidersParticles) {
+						if (particle.id === colliderParticle.id) continue;
+						isParticleCollision = this.collisionSystem.checkParticleCollision(layer, particle, updatePos, colliderParticle);
+						if (isParticleCollision) break;
+					}
+					if (isParticleCollision) continue;
+				}
+				particle.setPosition(updatePos.x, updatePos.y);
+			}
+		}
+		this.loopSystem.checkLoop();
+		this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+	}
+};
+
+// src/mods/palette/palettes.ts
+const GAMEBOY = [
+	"#0f380f",
+	"#306230",
+	"#8bac0f",
+	"#9bbc0f"
+];
+const PICO8 = [
+	"#000000",
+	"#1d2b53",
+	"#7e2553",
+	"#008751",
+	"#ab5236",
+	"#5f574f",
+	"#c2c3c7",
+	"#fff1e8",
+	"#ff004d",
+	"#ffa300",
+	"#ffec27",
+	"#00e436",
+	"#29adff",
+	"#83769c",
+	"#ff77a8",
+	"#ffccaa"
+];
+const CGA = [
+	"#000000",
+	"#0000aa",
+	"#00aa00",
+	"#00aaaa",
+	"#aa0000",
+	"#aa00aa",
+	"#aa5500",
+	"#aaaaaa",
+	"#555555",
+	"#5555ff",
+	"#55ff55",
+	"#55ffff",
+	"#ff5555",
+	"#ff55ff",
+	"#ffff55",
+	"#ffffff"
+];
+const MONO = ["#000000", "#ffffff"];
+const PALETTES = {
+	gameboy: GAMEBOY,
+	pico8: PICO8,
+	cga: CGA,
+	mono: MONO
+};
+
+// src/mods/options.ts
+function numberOption(value, fallback, min, max, name) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} must be a finite number`);
+	return Math.min(max, Math.max(min, value));
+}
+function integerOption(value, fallback, min, max, name) {
+	return Math.round(numberOption(value, fallback, min, max, name));
+}
+
+// src/mods/palette/options.ts
+const PRESETS = [
+	"gameboy",
+	"pico8",
+	"cga",
+	"mono"
+];
+const HEX_COLOR = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const RGB_COLOR = /^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/;
+function isColor(value) {
+	return typeof value === "string" && (HEX_COLOR.test(value.trim()) || RGB_COLOR.test(value.trim()));
+}
+function normalizePaletteOptions(input) {
+	const preset = input.preset ?? "pico8";
+	if (!PRESETS.includes(preset)) throw new Error(`unknown palette preset: ${String(preset)}`);
+	const dithering = numberOption(input.dithering, .5, 0, 1, "dithering");
+	let colors;
+	if (input.colors !== void 0) {
+		if (!Array.isArray(input.colors)) throw new Error("colors must be an array");
+		if (input.colors.length < 1 || input.colors.length > 16) throw new Error(`colors must contain 1 to ${16} entries`);
+		colors = input.colors.map((color) => {
+			if (!isColor(color)) throw new Error(`invalid palette color: ${String(color)}`);
+			return color.trim();
+		});
+	}
+	return {
+		preset,
+		dithering,
+		...colors ? { colors } : {}
+	};
+}
+
+// src/mods/palette/index.ts
+const PALETTE_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision highp float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform vec4 u_palette[${16}];
+    uniform float u_palette_size;
+    uniform float u_dithering;
+
+    out vec4 outColor;
+
+    float bayer4(vec2 position) {
+      int x = int(mod(position.x, 4.0));
+      int y = int(mod(position.y, 4.0));
+      float matrix[16] = float[16](
+         0.0,  8.0,  2.0, 10.0,
+        12.0,  4.0, 14.0,  6.0,
+         3.0, 11.0,  1.0,  9.0,
+        15.0,  7.0, 13.0,  5.0
+      );
+      return matrix[x + y * 4] / 16.0;
+    }
+
+    void main() {
+      float offset = (bayer4(gl_FragCoord.xy) - 0.5) * u_dithering * 0.12;
+      vec3 target = clamp(v_color.rgb + offset, 0.0, 1.0);
+      vec3 best = u_palette[0].rgb;
+      float bestDistance = 1e9;
+
+      for (int i = 0; i < ${16}; i++) {
+        if (float(i) >= u_palette_size) {
+          break;
+        }
+
+        vec3 candidate = u_palette[i].rgb;
+        vec3 delta = target - candidate;
+        float distance = dot(delta, delta);
+
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = candidate;
+        }
+      }
+
+      outColor = vec4(best, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const paletteMod = defineMod({
+	name: "palette",
+	defaultOptions: {
+		preset: "pico8",
+		dithering: .5
+	},
+	shaders: PALETTE_SHADER,
+	normalizeOptions: normalizePaletteOptions,
+	uniforms: (options) => {
+		const colors = options.colors ?? PALETTES[options.preset];
+		const paletteData = new Float32Array(16 * 4);
+		colors.forEach((color, index) => {
+			paletteData.set(parseColorRGBA(color), index * 4);
+		});
+		return [
+			{
+				name: "u_palette[0]",
+				type: "4fv",
+				value: paletteData
+			},
+			{
+				name: "u_palette_size",
+				type: "1f",
+				value: colors.length
+			},
+			{
+				name: "u_dithering",
+				type: "1f",
+				value: options.dithering
+			}
+		];
+	}
+});
+
+// src/mods/lcd/options.ts
+function normalizeLcdOptions(input) {
+	return { gap: numberOption(input.gap, .18, 0, .45, "gap") };
+}
+
+// src/mods/lcd/index.ts
+const LCD_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform float u_gap;
+
+    out vec4 outColor;
+
+    void main() {
+      float column = floor(v_uv.x * 3.0);
+      float local = fract(v_uv.x * 3.0);
+      float gap = clamp(u_gap, 0.0, 0.45) * 0.5;
+      float inside = step(gap, local) * step(local, 1.0 - gap);
+
+      vec3 mask = vec3(
+        step(0.5, column) * step(column, 1.5),
+        step(1.5, column) * step(column, 2.5),
+        step(2.5, column)
+      );
+
+      vec3 rgb = v_color.rgb * mask * inside;
+      outColor = vec4(rgb, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const lcdMod = defineMod({
+	name: "lcd",
+	defaultOptions: { gap: .18 },
+	shaders: LCD_SHADER,
+	normalizeOptions: normalizeLcdOptions,
+	uniforms: (options) => [{
+		name: "u_gap",
+		type: "1f",
+		value: options.gap
+	}]
+});
+
+// src/mods/crt/options.ts
+function normalizeCrtOptions(input) {
+	return {
+		scanlines: numberOption(input.scanlines, .35, 0, 1, "scanlines"),
+		vignette: numberOption(input.vignette, .25, 0, 1, "vignette"),
+		flicker: numberOption(input.flicker, .05, 0, 1, "flicker"),
+		curvature: numberOption(input.curvature, 0, 0, .5, "curvature")
+	};
+}
+
+// src/mods/crt/index.ts
+const CRT_SHADER = {
+	vertex: `#version 300 es
+    layout(location=0) in vec2 a_unit;
+    layout(location=1) in vec2 a_offset;
+    layout(location=2) in vec4 a_color;
+    layout(location=3) in vec2 a_size;
+    layout(location=4) in float a_brightness;
+
+    uniform mat4 u_projection;
+    uniform float u_curvature;
+
+    out vec4 v_color;
+    out float v_brightness;
+    out vec2 v_uv;
+
+    void main() {
+      vec2 pos = a_offset + a_unit * a_size;
+      vec4 clip = u_projection * vec4(pos, 0.0, 1.0);
+      float radius = dot(clip.xy, clip.xy);
+      clip.xy *= 1.0 + u_curvature * 0.25 * radius;
+      gl_Position = clip;
+      v_color = a_color;
+      v_brightness = a_brightness;
+      v_uv = a_unit;
+    }
+  `.trim(),
+	fragment: `#version 300 es
+    precision highp float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform vec2 u_resolution;
+    uniform float u_time;
+    uniform float u_scanlines;
+    uniform float u_vignette;
+    uniform float u_flicker;
+
+    out vec4 outColor;
+
+    void main() {
+      vec2 uv = gl_FragCoord.xy / u_resolution;
+      vec2 centered = (uv - 0.5) * 2.0;
+      float radius = clamp(dot(centered, centered) * 0.5, 0.0, 1.0);
+
+      float scan = 1.0 - u_scanlines * 0.5
+        * (0.5 + 0.5 * sin(uv.y * u_resolution.y * 3.14159265));
+      float vignette = 1.0 - u_vignette * radius;
+      float flicker = 1.0 - u_flicker * 0.5
+        * (0.5 + 0.5 * sin(u_time * 50.0 + sin(u_time * 7.0) * 2.0));
+
+      vec3 rgb = v_color.rgb * scan * vignette * flicker * v_brightness;
+      outColor = vec4(rgb, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const crtMod = defineMod({
+	name: "crt",
+	defaultOptions: {
+		scanlines: .35,
+		vignette: .25,
+		flicker: .05,
+		curvature: 0
+	},
+	shaders: CRT_SHADER,
+	normalizeOptions: normalizeCrtOptions,
+	uniforms: (options) => [
+		{
+			name: "u_scanlines",
+			type: "1f",
+			value: options.scanlines
+		},
+		{
+			name: "u_vignette",
+			type: "1f",
+			value: options.vignette
+		},
+		{
+			name: "u_flicker",
+			type: "1f",
+			value: options.flicker
+		},
+		{
+			name: "u_curvature",
+			type: "1f",
+			value: options.curvature
+		}
+	]
+});
+
+// src/mods/phosphor/options.ts
+function normalizePhosphorOptions(input) {
+	return {
+		persistenceMs: numberOption(input.persistenceMs, 600, 50, 5e3, "persistenceMs"),
+		glow: numberOption(input.glow, .5, 0, 1, "glow"),
+		maxTrailParticles: integerOption(input.maxTrailParticles, 2048, 64, 16384, "maxTrailParticles")
+	};
+}
+
+// src/mods/phosphor/companion.ts
+/**
+* Phosphor keeps render-only afterimages at previous particle positions.
+* Live particles are never dimmed; only the afterimages decay.
+*/
+var PhosphorCompanion = class {
+	constructor(options) {
+		this.previous = /* @__PURE__ */ new Map();
+		this.afterimages = [];
+		this.options = options;
+	}
+	update(dtSeconds, layers) {
+		this.decayAfterimages(dtSeconds * 1e3);
+		const seen = /* @__PURE__ */ new Set();
+		layers.getAll().forEach((layer) => {
+			if (!layer.visible) return;
+			layer.particles.forEach((particle) => {
+				seen.add(particle.id);
+				this.trackParticle(layer, particle);
+			});
+		});
+		this.previous.forEach((history, id) => {
+			if (history.layer.visible && !seen.has(id)) this.previous.delete(id);
+		});
+	}
+	configure(options) {
+		this.options = normalizePhosphorOptions(options);
+	}
+	reset(_layers) {
+		this.clear();
+	}
+	deactivate(_layers) {
+		this.clear();
+	}
+	forgetLayer(layer) {
+		this.previous.forEach((history, id) => {
+			if (history.layer === layer) this.previous.delete(id);
+		});
+		this.afterimages = this.afterimages.filter((afterimage) => afterimage.layer !== layer);
+	}
+	getRenderParticles() {
+		return this.afterimages.filter((afterimage) => afterimage.layer.visible && afterimage.particle.visible).map((afterimage) => afterimage.particle);
+	}
+	trackParticle(layer, particle) {
+		const previous = this.previous.get(particle.id);
+		const current = {
+			x: particle.position.x,
+			y: particle.position.y
+		};
+		if (!previous) {
+			this.previous.set(particle.id, {
+				...current,
+				layer
+			});
+			return;
+		}
+		if (particle.isFreezed) {
+			previous.x = current.x;
+			previous.y = current.y;
+			return;
+		}
+		if (previous.x !== current.x || previous.y !== current.y) this.spawnAfterimage(layer, particle, previous.x, previous.y);
+		previous.x = current.x;
+		previous.y = current.y;
+		previous.layer = layer;
+	}
+	spawnAfterimage(layer, source, x, y) {
+		if (source.brightness <= 0) return;
+		const particle = new PaxelParticle({
+			position: {
+				x,
+				y
+			},
+			width: source.size.x,
+			height: source.size.y,
+			color: source.getColor(),
+			brightness: source.brightness
+		});
+		this.afterimages.push({
+			particle,
+			layer,
+			ageMs: 0,
+			initialBrightness: source.brightness
+		});
+		while (this.afterimages.length > this.options.maxTrailParticles) this.afterimages.shift();
+	}
+	decayAfterimages(dtMs) {
+		this.afterimages.forEach((afterimage) => {
+			afterimage.ageMs += dtMs;
+			const remaining = 1 - afterimage.ageMs / this.options.persistenceMs;
+			if (remaining <= 0) {
+				afterimage.particle.setVisible(false);
+				return;
+			}
+			afterimage.particle.setBrightness(afterimage.initialBrightness * remaining);
+		});
+		this.afterimages = this.afterimages.filter((afterimage) => afterimage.particle.visible);
+	}
+	clear() {
+		this.previous.clear();
+		this.afterimages = [];
+	}
+};
+
+// src/mods/phosphor/index.ts
+const PHOSPHOR_SHADER = {
+	vertex: instancedVertex,
+	fragment: `#version 300 es
+    precision mediump float;
+
+    in vec4 v_color;
+    in float v_brightness;
+    in vec2 v_uv;
+
+    uniform float u_glow;
+
+    out vec4 outColor;
+
+    void main() {
+      vec2 centered = v_uv * 2.0 - 1.0;
+      float falloff = 1.0 - smoothstep(0.2, 1.0, length(centered));
+      float glow = u_glow * falloff * v_brightness;
+      vec3 rgb = v_color.rgb * (v_brightness + glow * 0.8);
+      outColor = vec4(rgb, v_color.a * v_brightness);
+    }
+  `.trim()
+};
+const phosphorMod = defineMod({
+	name: "phosphor",
+	defaultOptions: {
+		persistenceMs: 600,
+		glow: .5,
+		maxTrailParticles: 2048
+	},
+	shaders: PHOSPHOR_SHADER,
+	blend: true,
+	normalizeOptions: normalizePhosphorOptions,
+	uniforms: (options) => [{
+		name: "u_glow",
+		type: "1f",
+		value: options.glow
+	}],
+	createCompanion: (options) => new PhosphorCompanion(options)
+});
+
+// src/mods/registry.ts
+const BUILTIN_MODS = [
+	plainMod,
+	paletteMod,
+	lcdMod,
+	crtMod,
+	phosphorMod
+];
+var ModRegistry = class {
+	constructor(definitions = BUILTIN_MODS) {
+		this.definitions = /* @__PURE__ */ new Map();
+		definitions.forEach((definition) => {
+			this.definitions.set(definition.name, definition);
+		});
+	}
+	get(name) {
+		return this.definitions.get(name);
+	}
+	names() {
+		return [...this.definitions.keys()];
+	}
+};
+
+// src/mods/selection.ts
+var ModSelection = class {
+	constructor(registry = new ModRegistry()) {
+		this.registry = registry;
+		const plain = this.registry.get("plain");
+		if (!plain) throw new Error("The plain mod must be registered");
+		this.activeName = "plain";
+		this.activeOptions = plain.normalizeOptions({});
+	}
+	get active() {
+		const definition = this.registry.get(this.activeName);
+		if (!definition) throw new Error(`The active mod is not registered: ${this.activeName}`);
+		return {
+			name: this.activeName,
+			definition,
+			options: this.activeOptions
+		};
+	}
+	prepare(name, partial) {
+		if (partial !== void 0 && (typeof partial !== "object" || partial === null || Array.isArray(partial))) {
+			error("Invalid options for mod:", name);
+			return;
+		}
+		const definition = this.registry.get(name);
+		if (!definition) {
+			error("Cannot find mod:", name);
+			return;
+		}
+		const base = definition.name === this.activeName ? this.activeOptions : definition.defaultOptions;
+		try {
+			const options = definition.normalizeOptions({
+				...base,
+				...partial ?? {}
+			});
+			return {
+				name: definition.name,
+				definition,
+				options,
+				changed: definition.name !== this.activeName
+			};
+		} catch (cause) {
+			error("Invalid options for mod:", name, cause instanceof Error ? cause.message : cause);
+			return;
+		}
+	}
+	commit(selection) {
+		this.activeName = selection.name;
+		this.activeOptions = selection.options;
+	}
+};
+
+// src/renderer/index.ts
+var PaxelRenderer = class {
 	constructor(canvas, config = {
 		canvas: {
 			width: 640,
@@ -858,30 +1711,34 @@ var PaxelRenderer = class {
 		this.canvas = canvas;
 		this.config = config;
 		this.inited = false;
-		this.loopSystem = LoopSystem.instance;
-		this.forceSystem = ForceSystem.instance;
-		this.collisionSystem = CollisionSystem.instance;
-		this.lastTime = 0;
-		this.accumulator = 0;
-		this.maxFPS = 30;
-		this.targetFPS = 15;
-		this.running = false;
+		this.modSelection = new ModSelection();
 		this.defaultDrawColor = "#000000";
+		this.layersController = new LayersController();
+		this.simulation = new Simulation({
+			layers: this.layersController,
+			canvas: this.canvas,
+			onFrame: () => this.draw()
+		}, this.config.simulation);
 		if (this.config.init) this.init();
 	}
 	init() {
 		if (this.inited) {
-			console.warn("Paxel Renderer yet inited!");
+			warn("Paxel Renderer yet inited!");
 			return;
 		}
 		this.setCanvas();
 		this.graphicsApi = new WebGlCanvasApi(this.canvas, { canExport: this.config.canExport });
 		if (this.graphicsApi.inited) {
-			this.layersController = new LayersController();
+			const activeMod = this.modSelection.active;
+			if (!this.graphicsApi.setMod(activeMod.definition, activeMod.options)) {
+				error("Cannot apply the selected mod:", activeMod.name);
+				return;
+			}
 			const gridOptions = this.getGridOptions();
 			this.gridController = new GridController(gridOptions);
-			const defaultLayer = this.config.defaultLayer;
-			this.addLayer(defaultLayer);
+			const firstLayer = this.layersController.getByIndex(0);
+			if (firstLayer) this.gridController.setLayer(firstLayer);
+			this.addLayer(this.config.defaultLayer);
 			if (this.config?.defaultColor) this.defaultDrawColor = this.config.defaultColor;
 			this.inited = true;
 		}
@@ -914,6 +1771,8 @@ var PaxelRenderer = class {
 			this.config.grid = config.grid;
 			const gridOptions = this.getGridOptions();
 			this.gridController.setGridOptions(gridOptions);
+			this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
+			this.draw();
 		}
 		if (config.canExport !== void 0) {
 			this.config.canExport = config.canExport;
@@ -948,26 +1807,26 @@ var PaxelRenderer = class {
 	* @param force vector representing x and y units on grid per step
 	*/
 	createForce(name, forceVector) {
-		this.forceSystem.upsertForce(name, forceVector);
+		this.simulation.forceSystem.upsertForce(name, forceVector);
 	}
 	removeForce(name) {
-		this.forceSystem.removeForce(name);
+		this.simulation.forceSystem.removeForce(name);
 	}
 	applyForce(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply force to layer: ", layerName);
+			error("Cannot apply force to layer: ", layerName);
 			return;
 		}
-		this.forceSystem.apply(layer, apply);
+		this.simulation.forceSystem.apply(layer, apply);
 	}
 	setForceOnLayer(layerName, forceName) {
 		const layer = this.layersController.getByName(layerName);
-		if (layer) this.forceSystem.addForceToLayer(layer, forceName);
+		if (layer) this.simulation.forceSystem.addForceToLayer(layer, forceName);
 	}
 	removeForceFromLayer(layerName, forceName) {
 		const layer = this.layersController.getByName(layerName);
-		if (layer) this.forceSystem.removeForceFromLayer(layer, forceName);
+		if (layer) this.simulation.forceSystem.removeForceFromLayer(layer, forceName);
 	}
 	/**
 	* Set the time duration before simulation loops in seconds
@@ -976,23 +1835,23 @@ var PaxelRenderer = class {
 	*/
 	setLoopDuration(loopTime) {
 		const loopMs = loopTime * 1e3;
-		this.loopSystem.setLoopAfter(loopMs);
+		this.simulation.loopSystem.setLoopAfter(loopMs);
 	}
 	applyLoop(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply loop to layer: ", layerName);
+			error("Cannot apply loop to layer: ", layerName);
 			return;
 		}
-		this.loopSystem.apply(layer, apply);
+		this.simulation.loopSystem.apply(layer, apply);
 	}
 	applyCollision(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
-			console.error("Cannot apply loop to layer: ", layerName);
+			error("Cannot apply collision to layer: ", layerName);
 			return;
 		}
-		this.collisionSystem.apply(layer, apply);
+		this.simulation.collisionSystem.apply(layer, apply);
 	}
 	addLayer(name, addLayerConfig = {
 		force: true,
@@ -1000,27 +1859,31 @@ var PaxelRenderer = class {
 		collision: true
 	}) {
 		if (!name) {
-			console.warn("Cannot add layer with invalid name: ", name);
+			warn("Cannot add layer with invalid name: ", name);
 			return;
 		}
 		if (!!this.layersController.getByName(name)) {
-			console.warn("Cannot add layer with name of existing layer: ", name);
+			warn("Cannot add layer with name of existing layer: ", name);
 			return;
 		}
 		const layer = this.layersController.create(name);
-		if (this.gridController.getLayer() === void 0) {
-			const layer$1 = this.layersController.getByIndex(0);
-			this.gridController.setLayer(layer$1);
-		}
+		if (this.gridController?.getLayer() === void 0) this.gridController?.setLayer(this.layersController.getByIndex(0));
 		const { force, loop, collision } = addLayerConfig;
-		if (force !== void 0) this.applyForce(layer.name, force);
-		if (loop !== void 0) this.applyLoop(layer.name, loop);
-		if (collision !== void 0) this.applyCollision(layer.name, collision);
+		if (force !== void 0) this.simulation.forceSystem.apply(layer, force);
+		if (loop !== void 0) this.simulation.loopSystem.apply(layer, loop);
+		if (collision !== void 0) this.simulation.collisionSystem.apply(layer, collision);
 		return name;
 	}
 	removeLayerByName(name) {
+		const layer = this.layersController.getByName(name);
 		const removed = this.layersController.drop(name);
-		if (removed >= 0) this.draw();
+		if (removed < 0 || !layer) return removed;
+		this.simulation.forgetLayer(layer);
+		if (this.gridController && this.gridController.getLayer() === layer) {
+			const nextLayer = this.layersController.getByIndex(0);
+			if (nextLayer) this.gridController.setLayer(nextLayer);
+		}
+		this.draw();
 		return removed;
 	}
 	getActiveLayer() {
@@ -1036,7 +1899,7 @@ var PaxelRenderer = class {
 	}
 	setLayerCollision(name, collisionOptions) {
 		const layer = this.layersController.getByName(name);
-		if (layer) this.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
+		if (layer) this.simulation.collisionSystem.setLayerCollisionOptions(layer, collisionOptions);
 	}
 	getLayers() {
 		return this.layersController.list();
@@ -1053,88 +1916,39 @@ var PaxelRenderer = class {
 		this.draw();
 	}
 	setFPS(fps) {
-		if (fps > this.maxFPS) {
-			console.warn("The max fps limit is set to", this.maxFPS);
-			return;
-		}
-		this.targetFPS = fps;
+		this.simulation.setFPS(fps);
+	}
+	/**
+	* Selects a built-in mod. The previous mod stays active on invalid input or
+	* shader failure. Option updates for the active mod reuse the program.
+	*/
+	setMod(name, options) {
+		const selection = this.modSelection.prepare(name, options);
+		if (!selection) return false;
+		if (this.graphicsApi && !this.graphicsApi.setMod(selection.definition, selection.options)) return false;
+		if (selection.changed) {
+			const companion = selection.definition.createCompanion ? selection.definition.createCompanion(selection.options) : null;
+			this.simulation.setModCompanion(companion);
+		} else this.simulation.configureModCompanion(selection.options);
+		this.modSelection.commit(selection);
+		this.draw();
+		return true;
 	}
 	start() {
-		if (this.isRunning) return;
-		this.running = true;
-		this.lastTime = performance.now();
-		this.loopSystem.init();
-		this.loop();
+		this.simulation.start();
 	}
 	reset() {
-		this.loopSystem.reset();
-		this.layersController.getParticles().forEach((particle) => {
-			particle.restoreOriginalPosition();
-			particle.setFreeze(false);
-		});
-		if (!this.isRunning) this.draw();
+		this.simulation.reset();
 	}
 	stop() {
-		if (!this.isRunning) return;
-		this.running = false;
-		if (this.loopFrameId) {
-			cancelAnimationFrame(this.loopFrameId);
-			this.loopFrameId = null;
-		}
-	}
-	loop(now) {
-		if (!this.isRunning) return;
-		const currentTime = now ?? performance.now();
-		const deltaTime = currentTime - this.lastTime;
-		this.lastTime = currentTime;
-		this.accumulator += Math.min(deltaTime, 200);
-		if (this.accumulator >= this.frameDuration) {
-			const layers = this.layersController.getAll();
-			this.loopSystem.update(this.accumulator);
-			for (const layer of layers) {
-				if (!layer.visible) continue;
-				const { particles } = layer;
-				const isForceEnabled = this.forceSystem.isRegistered(layer);
-				const isCollisionEnabled = this.collisionSystem.isRegistered(layer);
-				for (const particle of particles) {
-					if (particle.isFreezed) continue;
-					let updatePos = { ...particle.position };
-					if (isForceEnabled) {
-						const totalLayerForce = this.forceSystem.getLayerForcesResult(layer);
-						updatePos = this.forceSystem.applyForceToParticle(totalLayerForce, particle);
-					}
-					if (isCollisionEnabled) {
-						const collisionOptions = this.collisionSystem.getLayerCollisionOptions(layer);
-						if (collisionOptions?.stopOnBounds) {
-							if (this.collisionSystem.checkBoundsCollision(this.canvas, layer, particle, updatePos)) {
-								this.collisionSystem.resolveCollisionResponse(particle, collisionOptions);
-								continue;
-							}
-						}
-						let isParticleCollision = false;
-						const collidersLayers = this.collisionSystem.getLayerColliders(layer);
-						const collidersParticles = this.layersController.getParticles({ includeLayers: collidersLayers });
-						for (const colliderParticle of collidersParticles) {
-							if (particle.id === colliderParticle.id) continue;
-							isParticleCollision = this.collisionSystem.checkParticleCollision(layer, particle, updatePos, colliderParticle);
-							if (isParticleCollision) break;
-						}
-						if (isParticleCollision) continue;
-					}
-					particle.setPosition(updatePos.x, updatePos.y);
-				}
-			}
-			this.loopSystem.checkLoop();
-			this.accumulator = 0;
-		}
-		this.draw();
-		if (this.isRunning) this.loopFrameId = requestAnimationFrame(this.loop.bind(this));
+		this.simulation.stop();
 	}
 	draw() {
-		this.graphicsApi.draw(this.getGridOptions(), this.layersController.getParticles());
+		if (!this.graphicsApi) return;
+		this.graphicsApi.draw(this.getGridOptions(), [...this.simulation.modRenderParticles, ...this.layersController.getParticles()], this.simulation.playbackTimeSeconds, this.modSelection.active);
 	}
 	getCellSize() {
-		return Math.floor(this.canvas.width / this.config.grid.rows);
+		return Math.floor(this.canvas.width / this.config.grid.columns);
 	}
 	getGridOptions() {
 		return {
@@ -1145,5 +1959,4 @@ var PaxelRenderer = class {
 	}
 };
 
-//#endregion
 export { PaxelRenderer };

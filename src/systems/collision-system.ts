@@ -1,6 +1,6 @@
 
 import { SystemAbstract } from "./system.abstract";
-import { Collider, CollisionResponse, LayerCollisionOptions } from "../interfaces/systems";
+import { Collider, CollisionResponse, CollisionSystemOptions, LayerCollisionOptions } from "../interfaces/systems";
 import { MotionVector2 } from "../interfaces/particle";
 import { PaxelParticle } from "../entities/particle";
 import { ILayerInstance } from "../entities/layer";
@@ -9,9 +9,11 @@ import { ILayerInstance } from "../entities/layer";
 class CollisionSystem extends SystemAbstract {
   private collisionLayers: Map<ILayerInstance, LayerCollisionOptions> = new Map();
 
-  init() { }
+  constructor(_options: CollisionSystemOptions = {}) {
+    super();
+  }
 
-  update(time: number) { };
+  update(_time: number) { };
 
   getLayerCollisionOptions(layer: ILayerInstance) {
     return this.collisionLayers.get(layer);
@@ -130,7 +132,7 @@ class CollisionSystem extends SystemAbstract {
         const canvasMeasures = this.getCanvasMeasures(canvas);
 
         if (outBottom) {
-          particle.setPosition(position.x, canvasMeasures.bottom - particle.size.x);
+          particle.setPosition(position.x, canvasMeasures.bottom - particle.size.y);
         } else if (outTop) {
           particle.setPosition(position.x, canvasMeasures.top);
         } else if (outLeft) {
@@ -157,19 +159,6 @@ class CollisionSystem extends SystemAbstract {
       right: canvas.width,
       bottom: canvas.height,
     }
-  }
-
-  private constructor() {
-    super();
-  }
-
-  private static _instance: CollisionSystem;
-  public static get instance(): CollisionSystem {
-    if (!CollisionSystem._instance) {
-      CollisionSystem._instance = new CollisionSystem();
-    }
-
-    return CollisionSystem._instance;
   }
 }
 
