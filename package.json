@@ -1,11 +1,11 @@
 {
   "name": "paxel-motion-framework",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "main": "./build/index.js",
   "types": "./build/index.d.ts",
   "engines": {
-    "node": ">=22.21.1"
+    "node": ">=24.0.0"
   },
   "exports": {
     ".": {
