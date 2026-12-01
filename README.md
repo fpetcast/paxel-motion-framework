@@ -35,7 +35,7 @@ This library is **not published on npm**. You can install it in two ways:
    the build folder is updated with the latest stable release.
    Copy it directly into your project and import from there.
 
-The **build** folder contains the index file of the library, the minified version and the .d.ts for types.
+The **build** folder contains `index.js` (ESM), `index.mjs` (minified ESM) and `index.d.ts` for types.
 
 ---
 
@@ -44,9 +44,10 @@ The **build** folder contains the index file of the library, the minified versio
 ```bash
 npm run typecheck   # tsc --noEmit
 npm test            # Vitest, headless
+npm run build       # regenerate build/
 ```
 
-Unit tests cover the simulation core and mod runtime; rendering is verified manually in `demos/mod-gallery.html`.
+Unit tests cover the simulation core and mod runtime. The mod gallery runs against the built files: serve the repository root over HTTP and open `demos/mod-gallery.html` (browsers do not load ES modules from `file://`).
 
 ---
 
@@ -76,8 +77,8 @@ document.body.appendChild(canvas);
 
 export const config: PaxelRendererConfig = {
   init: true, // initialize without calling the init method
-  canExport: true, // let you export frames
-  defaultLayer: "default" //default layer name
+  canExport: true, // preserve the drawing buffer so the canvas can be read back
+  defaultLayer: "default", // default layer name
   canvas: {
     width: 640, // will set canvas width
     height: 640, // will set canvas height
@@ -97,35 +98,37 @@ Now let's begin to draw something on the screen: calling this function
 after initialization to display a frame border around the canvas.
 
 ```typescript
-function effect = (
+function effect(
   paxelRenderer: PaxelRenderer,
   config: PaxelRendererConfig,
   intervalDuration: number = 100,
-  color: string = "#000000" //rgba or hex color
-)  {
-  const maxX = config.grid.rows;
-  const maxY = config.grid.columns;
-  let x = 0;
-  let y = 0;
+  color: string = "#000000" // rgba or hex color
+) {
+  const maxRows = config.grid.rows;
+  const maxColumns = config.grid.columns;
+  let row = 0;
+  let column = 0;
 
   const interval = setInterval(() => {
-    if (x < maxX) {
-      paxelRenderer.putPixel(x, 0, color);
-      paxelRenderer.putPixel(maxX - x, maxY - 1, color);
-      x++;
+    if (row < maxRows) {
+      paxelRenderer.putPixel(row, 0, color);
+      paxelRenderer.putPixel(maxRows - 1 - row, maxColumns - 1, color);
+      row++;
     }
 
-    if (y < maxY) {
-      paxelRenderer.putPixel(0, y, color);
-      paxelRenderer.putPixel(maxX - 1, maxY - y, color);
-      y++;
+    if (column < maxColumns) {
+      paxelRenderer.putPixel(0, column, color);
+      paxelRenderer.putPixel(maxRows - 1, maxColumns - 1 - column, color);
+      column++;
     }
 
-    if (y >= maxX && x >= maxX) {
+    if (row >= maxRows && column >= maxColumns) {
       clearInterval(interval);
     }
   }, intervalDuration);
 }
+
+effect(paxelRenderer, config, 50, "#ffffff");
 ```
 
 Using **putPixel** method we can show pixels at specific positions
@@ -198,9 +201,24 @@ paxelRenderer.setMod("phosphor", { persistenceMs: 900 });
 
 // same mod: merges options, reuses the program and keeps existing trails
 paxelRenderer.setMod("phosphor", { glow: 0.8 });
+
+// custom palette colors replace the preset
+paxelRenderer.setMod("palette", {
+  preset: "gameboy",
+  colors: ["#0f380f", "#306230", "#8bac0f", "#9bbc0f"],
+  dithering: 0.25,
+});
+
+// pass colors: undefined to return to the preset
+paxelRenderer.setMod("palette", { colors: undefined });
+
+// baseline look, same particles and colors
+paxelRenderer.setMod("plain");
 ```
 
-`setMod` also works before `init()` and while playback is stopped. Selecting a different mod starts from its defaults and never rewinds positions, colors or playback time.
+`setMod` also works before `init()` and while playback is stopped; it redraws immediately. A different mod starts from its defaults plus the options passed in that call and never rewinds positions, colors or playback time.
+
+Shader mods change only the look: particle colors and positions stay untouched, so returning to `plain` restores the original appearance at once.
 
 | Mod | Options (default) |
 |---|---|
