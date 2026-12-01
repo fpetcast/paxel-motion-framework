@@ -6,6 +6,7 @@ A lightweight **pixel art** and **environment simulation** framework for HTML Ca
 ## ✨ Features
 
 - 🖌 **Pixel‑perfect rendering** for authentic retro aesthetics
+- 🕹 **Pluggable mods**: plain, palette, LCD, CRT and phosphor looks with typed options
 - 🌦 **Environment simulation**: forces, collisions and physics
 - 🧩 Modular API for drawing, animating, and composing scenes
 - ⚡ Optimized for performance in modern browsers with webgl
@@ -45,7 +46,7 @@ npm run typecheck   # tsc --noEmit
 npm test            # Vitest, headless
 ```
 
-Unit tests cover the simulation core; rendering is verified by the demos.
+Unit tests cover the simulation core and mod runtime; rendering is verified manually in `demos/mod-gallery.html`.
 
 ---
 
@@ -188,6 +189,31 @@ const notVisible = "not-visible";
 paxelRenderer.setLayerVisibility(notVisible, false);
 ```
 
+### 🎛 Mods
+Each renderer applies exactly one **mod**: a shader program, its typed options and — for `phosphor` — a CPU companion. `setMod` returns `true` on success and `false` on invalid input or shader failure, keeping the previous mod active.
+
+```typescript
+paxelRenderer.setMod("crt", { scanlines: 0.5, curvature: 0.2 });
+paxelRenderer.setMod("phosphor", { persistenceMs: 900 });
+
+// same mod: merges options, reuses the program and keeps existing trails
+paxelRenderer.setMod("phosphor", { glow: 0.8 });
+```
+
+`setMod` also works before `init()` and while playback is stopped. Selecting a different mod starts from its defaults and never rewinds positions, colors or playback time.
+
+| Mod | Options (default) |
+|---|---|
+| `plain` | none — baseline look |
+| `palette` | `preset` (`"pico8"`; also `"gameboy"`, `"cga"`, `"mono"`), `colors` (1–16 hex or RGB strings, overrides the preset), `dithering` (`0.5`, 0–1) |
+| `lcd` | `gap` (`0.18`, 0–0.45) |
+| `crt` | `scanlines` (`0.35`), `vignette` (`0.25`), `flicker` (`0.05`), `curvature` (`0`, 0–0.5) |
+| `phosphor` | `persistenceMs` (`600`, 50–5000), `glow` (`0.5`, 0–1), `maxTrailParticles` (`2048`, 64–16384) |
+
+Numeric options are clamped to their ranges; `NaN`, wrong types and invalid presets or colors are rejected. `phosphor` leaves render-only afterimages at previous positions: they decay over `persistenceMs` and are cleared by `reset()` or by switching away from the mod.
+
+`u_time` follows active playback: it starts at zero, advances only while running, pauses without jumping and returns to zero on `reset()`.
+
 ### 👾 Physics
 One of the coolest things you can do is to make static objects
 start moving, like a magician, or nowadays like animators.
@@ -198,7 +224,7 @@ as you like using three methods.
 ```typescript
 paxelRenderer.start(); // start physics simulation
 paxelRenderer.stop(); // stop physics simulation
-paxelRenderer.reset(); // rewind: restore original positions, unfreeze and show every particle
+paxelRenderer.reset(); // rewind: restore positions and brightness, unfreeze and show every particle, clear trails and playback time
 ```
 
 But playing a physics simulation will involve to register **forces**
