@@ -1,6 +1,6 @@
 import { GridController } from "../controllers/grid-controller";
 import { LayersController } from "../controllers/layers-controller";
-import { UpdatePaxelRendererConfig, type PaxelRendererConfig } from "../interfaces/renderer";
+import { UpdatePaxelRendererConfig, type PaxelRendererConfig, type PixelWrite } from "../interfaces/renderer";
 import { type MotionVector2 } from "../interfaces/particle";
 import { GraphicsApi, GraphicsApiType } from "../interfaces/graphics-api";
 import { WebGlCanvasApi } from "./graphics-api/webgl-canvas";
@@ -203,6 +203,37 @@ class PaxelRenderer {
 
     const drawColor = color ?? this.defaultDrawColor;
     this.gridController.setCellInGrid(row, column, drawColor);
+    this.draw();
+  }
+
+  /**
+   * Writes several grid positions to one Layer and redraws once.
+   *
+   * Positions are applied in order, so a repeated integer coordinate keeps its
+   * last color and does not duplicate the particle. An omitted color falls back
+   * to the default draw color. An empty array does nothing: no active Layer
+   * change and no draw.
+   *
+   * This batches write bursts, not per-frame rendering: the single redraw
+   * happens after the whole array is written.
+   */
+  putPixels(
+    pixels: readonly PixelWrite[],
+    targetLayer?: string
+  ) {
+    if (pixels.length === 0) {
+      return;
+    }
+
+    if (targetLayer) {
+      this.setActiveLayer(targetLayer);
+    }
+
+    for (const pixel of pixels) {
+      const drawColor = pixel.color ?? this.defaultDrawColor;
+      this.gridController.setCellInGrid(pixel.row, pixel.column, drawColor);
+    }
+
     this.draw();
   }
 

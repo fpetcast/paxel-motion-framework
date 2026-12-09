@@ -19,6 +19,19 @@ export interface PaxelRendererConfig {
   simulation?: SimulationConfig;
 }
 
+/**
+ * One pixel write in a renderer batch.
+ *
+ * Coordinates use the same grid convention as `putPixel(row, column, …)`;
+ * integer values are expected. An omitted `color` falls back to the renderer
+ * default draw color.
+ */
+export interface PixelWrite {
+  row: number;
+  column: number;
+  color?: string;
+}
+
 const MOTION_RENDERER_MODES = [
   "static",
   "motion"

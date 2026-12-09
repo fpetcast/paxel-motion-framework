@@ -1,4 +1,5 @@
 export type {
+  PixelWrite,
   PaxelRendererConfig,
   UpdatePaxelRendererConfig,
 } from "./renderer";
