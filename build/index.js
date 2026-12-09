@@ -1796,6 +1796,26 @@ var PaxelRenderer = class {
 		this.gridController.setCellInGrid(row, column, drawColor);
 		this.draw();
 	}
+	/**
+	* Writes several grid positions to one Layer and redraws once.
+	*
+	* Positions are applied in order, so a repeated integer coordinate keeps its
+	* last color and does not duplicate the particle. An omitted color falls back
+	* to the default draw color. An empty array does nothing: no active Layer
+	* change and no draw.
+	*
+	* This batches write bursts, not per-frame rendering: the single redraw
+	* happens after the whole array is written.
+	*/
+	putPixels(pixels, targetLayer) {
+		if (pixels.length === 0) return;
+		if (targetLayer) this.setActiveLayer(targetLayer);
+		for (const pixel of pixels) {
+			const drawColor = pixel.color ?? this.defaultDrawColor;
+			this.gridController.setCellInGrid(pixel.row, pixel.column, drawColor);
+		}
+		this.draw();
+	}
 	removePixel(row, column, targetLayer) {
 		if (targetLayer) this.setActiveLayer(targetLayer);
 		this.gridController.removeCell(row, column);

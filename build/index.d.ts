@@ -120,6 +120,18 @@ interface PaxelRendererConfig {
   defaultColor?: string;
   simulation?: SimulationConfig;
 }
+/**
+ * One pixel write in a renderer batch.
+ *
+ * Coordinates use the same grid convention as `putPixel(row, column, …)`;
+ * integer values are expected. An omitted `color` falls back to the renderer
+ * default draw color.
+ */
+interface PixelWrite {
+  row: number;
+  column: number;
+  color?: string;
+}
 /** Built-in mod options. Public, but the registry remains internal in Phase 2. */
 type PalettePreset = "gameboy" | "pico8" | "cga" | "mono";
 type PlainModOptions = Record<string, never>;
@@ -179,6 +191,18 @@ declare class PaxelRenderer {
   drawAt(x: number, y: number, color?: string, targetLayer?: string): void;
   removeAt(x: number, y: number, targetLayer?: string): void;
   putPixel(row: number, column: number, color?: string, targetLayer?: string): void;
+  /**
+   * Writes several grid positions to one Layer and redraws once.
+   *
+   * Positions are applied in order, so a repeated integer coordinate keeps its
+   * last color and does not duplicate the particle. An omitted color falls back
+   * to the default draw color. An empty array does nothing: no active Layer
+   * change and no draw.
+   *
+   * This batches write bursts, not per-frame rendering: the single redraw
+   * happens after the whole array is written.
+   */
+  putPixels(pixels: readonly PixelWrite[], targetLayer?: string): void;
   removePixel(row: number, column: number, targetLayer?: string): void;
   /**
    * Add force to the motion mode simulation
@@ -221,4 +245,4 @@ declare class PaxelRenderer {
   private getCellSize;
   private getGridOptions;
 }
-export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PaxelRendererConfig, type PhosphorModOptions, type PlainModOptions, type SimulationConfig, type SimulationContext, type UpdatePaxelRendererConfig };
+export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PaxelRendererConfig, type PhosphorModOptions, type PixelWrite, type PlainModOptions, type SimulationConfig, type SimulationContext, type UpdatePaxelRendererConfig };
