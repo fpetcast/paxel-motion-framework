@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PaxelRenderer } from './index';
 import { Simulation } from '../simulation/simulation';
+import { GridController } from '../controllers/grid-controller';
+import { LayersController } from '../controllers/layers-controller';
+import { Layer } from '../entities/layer';
+import type { PixelWrite } from '../interfaces/renderer';
 import { SystemAbstract } from '../systems/system.abstract';
 import { ForceSystem } from '../systems/force-system';
 import { LoopSystem } from '../systems/loop-system';
@@ -17,6 +21,35 @@ function createRenderer() {
     grid: { rows: 8, columns: 8 },
     defaultLayer: 'main',
   });
+}
+
+type RendererHarness = {
+  gridController: GridController;
+  layersController: LayersController;
+  defaultDrawColor: string;
+};
+
+const DEFAULT_DRAW_COLOR = '#000000';
+
+function createRendererHarness(defaultDrawColor: string = DEFAULT_DRAW_COLOR) {
+  const renderer = createRenderer();
+
+  renderer.addLayer('main');
+  renderer.addLayer('other');
+
+  const harness = renderer as unknown as RendererHarness;
+  const main = harness.layersController.getByName('main') as Layer;
+  const other = harness.layersController.getByName('other') as Layer;
+  const gridController = new GridController({ rows: 8, columns: 8, cellSize: 8 });
+
+  gridController.setLayer(main);
+
+  harness.gridController = gridController;
+  // `defaultDrawColor` is only assigned from config inside `init()`, which the
+  // headless harness never calls, so the fallback path is set explicitly here.
+  harness.defaultDrawColor = defaultDrawColor;
+
+  return { renderer, main, other };
 }
 
 describe('PaxelRenderer shell', () => {
@@ -168,5 +201,123 @@ describe('PaxelRenderer shell', () => {
       glow: 0.8,
       maxTrailParticles: 2048,
     });
+  });
+});
+
+describe('PaxelRenderer batch pixel writes', () => {
+  it('writes every position and redraws once', () => {
+    const { renderer, main } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+    const batch: PixelWrite[] = [
+      { row: 0, column: 1, color: '#ff0000' },
+      { row: 2, column: 3, color: '#00ff00' },
+      { row: 4, column: 5, color: '#0000ff' },
+    ];
+
+    renderer.putPixels(batch);
+
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(main.particles).toHaveLength(3);
+    expect(main.particles.map((particle) => particle.getColor())).toEqual([
+      '#ff0000',
+      '#00ff00',
+      '#0000ff',
+    ]);
+  });
+
+  it('matches putPixel positions, sizes and colors', () => {
+    const { renderer, main } = createRendererHarness();
+
+    renderer.putPixels([{ row: 2, column: 3, color: '#abcdef' }]);
+
+    const [particle] = main.particles;
+    expect(particle.position).toEqual({ x: 24, y: 16 });
+    expect(particle.size).toEqual({ x: 8, y: 8 });
+    expect(particle.getColor()).toBe('#abcdef');
+  });
+
+  it('keeps the last color for a repeated integer coordinate', () => {
+    const { renderer, main } = createRendererHarness();
+
+    renderer.putPixels([
+      { row: 1, column: 1, color: '#111111' },
+      { row: 1, column: 1, color: '#222222' },
+    ]);
+
+    expect(main.particles).toHaveLength(1);
+    expect(main.particles[0].getColor()).toBe('#222222');
+  });
+
+  it('selects the requested layer before writing and keeps it active', () => {
+    const { renderer, main, other } = createRendererHarness();
+
+    renderer.putPixels([{ row: 0, column: 0, color: '#ffffff' }], 'other');
+
+    expect(main.particles).toHaveLength(0);
+    expect(other.particles).toHaveLength(1);
+    expect(renderer.getActiveLayer()).toBe('other');
+  });
+
+  it('writes an unknown or empty target layer to the current layer', () => {
+    const { renderer, main, other } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    renderer.putPixels([{ row: 0, column: 0, color: '#ffffff' }], 'missing');
+    renderer.putPixels([{ row: 1, column: 1, color: '#ffffff' }], '');
+
+    expect(main.particles).toHaveLength(2);
+    expect(other.particles).toHaveLength(0);
+    expect(drawSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to the default draw color', () => {
+    const { renderer, main } = createRendererHarness('#123456');
+
+    renderer.putPixels([{ row: 3, column: 3 }]);
+
+    expect(main.particles[0].getColor()).toBe('#123456');
+  });
+
+  it('does nothing for an empty batch', () => {
+    const { renderer } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    renderer.putPixels([]);
+    renderer.putPixels([], 'other');
+
+    expect(drawSpy).not.toHaveBeenCalled();
+    expect(renderer.getActiveLayer()).toBe('main');
+  });
+
+  it('redraws once when a batch only updates existing positions', () => {
+    const { renderer, main } = createRendererHarness();
+    renderer.putPixels([{ row: 0, column: 0, color: '#111111' }]);
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    renderer.putPixels([
+      { row: 0, column: 0, color: '#222222' },
+      { row: 1, column: 0, color: '#333333' },
+    ]);
+
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(main.particles).toHaveLength(2);
+    expect(main.particles[0].getColor()).toBe('#222222');
+  });
+});
+
+describe('PaxelRenderer batch pixel writes before init', () => {
+  it('ignores an empty batch without a grid', () => {
+    const renderer = createRenderer();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    expect(() => renderer.putPixels([])).not.toThrow();
+    expect(() => renderer.putPixels([], 'main')).not.toThrow();
+    expect(drawSpy).not.toHaveBeenCalled();
+  });
+
+  it('throws for a non-empty batch without a grid', () => {
+    const renderer = createRenderer();
+
+    expect(() => renderer.putPixels([{ row: 0, column: 0 }])).toThrow(TypeError);
   });
 });
