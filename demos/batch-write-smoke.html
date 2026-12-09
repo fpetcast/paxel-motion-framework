@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paxel Motion — Batch write smoke</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d0f13;
+      --panel: #171a21;
+      --line: #2a2f3a;
+      --text: #e6e9ef;
+      --muted: #9aa3b2;
+      --accent: #ffcc00;
+      --danger: #ff7b72;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 24px 56px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { margin: 0 0 12px; max-width: 76ch; }
+    code { background: var(--panel); border-radius: 4px; padding: 1px 5px; }
+    .muted { color: var(--muted); }
+    .warning {
+      border-left: 3px solid var(--danger);
+      background: rgba(255, 123, 114, 0.08);
+      padding: 10px 14px;
+      margin: 16px 0 24px;
+      border-radius: 4px;
+      max-width: 76ch;
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin: 20px 0 24px; }
+    button {
+      font: inherit;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: progress; }
+    button.primary { border-color: var(--accent); color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .panel h2 { font-size: 15px; margin: 0 0 4px; }
+    .panel p { font-size: 13px; margin-bottom: 12px; }
+    canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 12px 0 0; font-size: 13px; }
+    dt { color: var(--muted); }
+    dd { margin: 0; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>Batch write smoke</h1>
+  <p>
+    Both panels fill the same grid with the same colours. The left panel calls
+    <code>putPixel</code> once per position, so it redraws the whole scene once per
+    position. The right panel calls <code>putPixels</code> once with the whole batch,
+    so it redraws the scene once.
+  </p>
+  <p class="muted">
+    Serve this repository root over HTTP and open <code>/demos/batch-write-smoke.html</code>:
+    the page imports <code>../build/index.js</code> via ESM.
+  </p>
+
+  <div class="warning">
+    <strong>Warning.</strong> The per-position baseline is the current, unbatched path.
+    At the grid size below it performs thousands of full redraws and can make this page
+    unresponsive for several seconds. The tab may report that the page is slowed down.
+    That behaviour is the point of the comparison, not a defect of the demo.
+  </div>
+
+  <p id="error" class="warning" hidden></p>
+
+  <div class="toolbar">
+    <button id="run-baseline" class="primary">Run per-position baseline</button>
+    <button id="run-batch" class="primary">Run batch</button>
+    <button id="run-both">Run both (baseline first)</button>
+    <button id="reset">Clear both</button>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>putPixel — one draw per position</h2>
+      <p class="muted">Batch of <span id="baseline-cells">0</span> positions written in a loop.</p>
+      <canvas id="baseline-canvas"></canvas>
+      <dl>
+        <dt>Elapsed</dt><dd id="baseline-elapsed">—</dd>
+        <dt>Draws</dt><dd id="baseline-draws">—</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>putPixels — one draw per batch</h2>
+      <p class="muted">Same <span id="batch-cells">0</span> positions written in one call.</p>
+      <canvas id="batch-canvas"></canvas>
+      <dl>
+        <dt>Elapsed</dt><dd id="batch-elapsed">—</dd>
+        <dt>Draws</dt><dd id="batch-draws">—</dd>
+      </dl>
+    </section>
+  </div>
+
+<script type="module">
+  import { PaxelRenderer } from '../build/index.js';
+
+  const GRID = 48;
+  const CANVAS_SIZE = 480;
+  const PALETTE = [
+    '#45283c', '#663931', '#8f563b', '#df7126', '#d9a066', '#eec39a',
+    '#99e550', '#6abe30', '#37946e', '#4b692f', '#323c39', '#3f3f74',
+    '#306082', '#5b6ee1', '#639bff', '#5fcde4', '#cbdbfc', '#9badb7',
+    '#847e87', '#76428a', '#ac3232', '#d95763', '#d77bba', '#ffffff',
+  ];
+
+  const baselineCanvas = document.querySelector('#baseline-canvas');
+  const batchCanvas = document.querySelector('#batch-canvas');
+  const baselineElapsed = document.querySelector('#baseline-elapsed');
+  const batchElapsed = document.querySelector('#batch-elapsed');
+  const baselineDraws = document.querySelector('#baseline-draws');
+  const batchDraws = document.querySelector('#batch-draws');
+  const baselineCells = document.querySelector('#baseline-cells');
+  const batchCells = document.querySelector('#batch-cells');
+  const buttons = [...document.querySelectorAll('button')];
+
+  const rendererOptions = {
+    init: true,
+    canExport: false,
+    defaultLayer: 'main',
+    canvas: { width: CANVAS_SIZE, height: CANVAS_SIZE },
+    grid: { rows: GRID, columns: GRID },
+  };
+
+  const baselineRenderer = new PaxelRenderer(baselineCanvas, rendererOptions);
+  const batchRenderer = new PaxelRenderer(batchCanvas, rendererOptions);
+
+  function buildCells() {
+    const cells = [];
+
+    for (let row = 0; row < GRID; row += 1) {
+      for (let column = 0; column < GRID; column += 1) {
+        const color = PALETTE[(row * 5 + column * 3) % PALETTE.length];
+        cells.push({ row, column, color });
+      }
+    }
+
+    return cells;
+  }
+
+  const cells = buildCells();
+  const drawCount = cells.length;
+
+  baselineCells.textContent = String(drawCount);
+  batchCells.textContent = String(drawCount);
+
+  function clearBoth() {
+    baselineRenderer.clearLayer('main');
+    batchRenderer.clearLayer('main');
+    baselineElapsed.textContent = '—';
+    batchElapsed.textContent = '—';
+    baselineDraws.textContent = '—';
+    batchDraws.textContent = '—';
+  }
+
+  async function withLockedUi(run) {
+    buttons.forEach((button) => { button.disabled = true; });
+
+    // Let the browser paint the disabled state and the warning before the
+    // blocking loop starts: otherwise the synchronous baseline would freeze the
+    // page without any visible feedback.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+    try {
+      return run();
+    } catch (error) {
+      const errorOutput = document.querySelector('#error');
+      errorOutput.hidden = false;
+      errorOutput.textContent = `Renderer unavailable: ${error.message}. WebGL must be enabled to run this smoke page.`;
+      return 0;
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  function runBaseline() {
+    baselineRenderer.clearLayer('main');
+
+    const started = performance.now();
+    for (const cell of cells) {
+      baselineRenderer.putPixel(cell.row, cell.column, cell.color);
+    }
+    const elapsed = performance.now() - started;
+
+    baselineElapsed.textContent = `${elapsed.toFixed(1)} ms`;
+    baselineDraws.textContent = String(drawCount);
+    return elapsed;
+  }
+
+  function runBatch() {
+    batchRenderer.clearLayer('main');
+
+    const started = performance.now();
+    batchRenderer.putPixels(cells);
+    const elapsed = performance.now() - started;
+
+    batchElapsed.textContent = `${elapsed.toFixed(1)} ms`;
+    batchDraws.textContent = '1';
+    return elapsed;
+  }
+
+  document.querySelector('#run-baseline').addEventListener('click', () => {
+    withLockedUi(() => runBaseline());
+  });
+
+  document.querySelector('#run-batch').addEventListener('click', () => {
+    withLockedUi(() => runBatch());
+  });
+
+  document.querySelector('#run-both').addEventListener('click', () => {
+    withLockedUi(() => {
+      const baseline = runBaseline();
+      const batch = runBatch();
+
+      if (batch > 0) {
+        batchElapsed.textContent += ` (${(baseline / batch).toFixed(0)}× faster)`;
+      }
+    });
+  });
+
+  document.querySelector('#reset').addEventListener('click', () => {
+    clearBoth();
+  });
+
+  clearBoth();
+</script>
+</body>
+</html>

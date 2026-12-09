@@ -134,6 +134,35 @@ effect(paxelRenderer, config, 50, "#ffffff");
 Using **putPixel** method we can show pixels at specific positions
 based on the grid defined in configuration.
 
+When many positions change at once, use **putPixels** to write them in a single
+pass and redraw the canvas once. It takes an array of `PixelWrite` records
+(`row`, `column`, optional `color`) and an optional target layer.
+
+```typescript
+import { PaxelRenderer, type PixelWrite } from "./build";
+
+const cells: PixelWrite[] = [
+  { row: 2, column: 4, color: "#ffffff" },
+  { row: 2, column: 5, color: "#ffffff" },
+  { row: 3, column: 4, color: "#ffcc00" },
+];
+
+paxelRenderer.putPixels(cells, "above-default-layer");
+```
+
+Positions are applied in order: a repeated integer coordinate keeps the last
+color and does not create a second particle. An omitted color uses the renderer
+default draw color, and an empty array does nothing (no active layer change, no
+draw). The supplied layer stays active afterwards, exactly like **putPixel**.
+
+**putPixels** batches the *write burst*, not per-frame rendering: it draws once
+after the whole array is written. It removes the O(N²) cost of calling
+**putPixel** in a loop while composing a scene, not the per-frame cost of
+animating it.
+
+Compare both paths in `demos/batch-write-smoke.html` (serve the repository root
+and open the page).
+
 It's also possible to draw using the position in pixel relative to
 the screen, for example detecting the click and draw pixels
 at grid positions using **drawAt** method
