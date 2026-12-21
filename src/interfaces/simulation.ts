@@ -1,5 +1,6 @@
 import type { IMotionParticle } from "../entities/particle";
 import type { Layer } from "../entities/layer";
+import type { GridOptions } from "./grid";
 import type { CollisionSystemOptions, ForceSystemOptions, LoopSystemOptions } from "./systems";
 
 /**
@@ -18,6 +19,7 @@ export interface SimulationContext {
   layers: LayersSource;
   canvas: HTMLCanvasElement; // bounds for collision
   onFrame: () => void;       // presentation invalidation hook
+  grid?: GridOptions;
 }
 
 export interface SimulationConfig {

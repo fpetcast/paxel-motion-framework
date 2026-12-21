@@ -10,6 +10,7 @@ import { IAddLayerConfig } from "../interfaces/layers";
 import { Simulation } from "../simulation/simulation";
 import { ModSelection } from "../mods/selection";
 import type { ModName, ModOptions } from "../interfaces/mods";
+import type { ParticleProcedureSpec } from "../interfaces/procedures";
 import { error, warn } from "../utils/log";
 
 class PaxelRenderer {
@@ -56,6 +57,7 @@ class PaxelRenderer {
         layers: this.layersController,
         canvas: this.canvas,
         onFrame: () => this.draw(),
+        grid: this.getGridOptions(),
       },
       this.config.simulation,
     );
@@ -91,6 +93,7 @@ class PaxelRenderer {
       }
 
       const gridOptions: GridOptions = this.getGridOptions();
+      this.simulation.setGridOptions(gridOptions);
       this.gridController = new GridController(gridOptions);
 
       const firstLayer = this.layersController.getByIndex(0);
@@ -113,6 +116,7 @@ class PaxelRenderer {
   //#region CANVAS
   resize() {
     this.graphicsApi.resize();
+    this.simulation.setGridOptions(this.getGridOptions());
     if (this.inited) {
       this.draw();
     }
@@ -144,11 +148,13 @@ class PaxelRenderer {
     if (config.canvas !== undefined) {
       this.config.canvas = config.canvas;
       this.setCanvas();
+      this.simulation.setGridOptions(this.getGridOptions());
     }
 
     if (config.grid !== undefined) {
       this.config.grid = config.grid;
       const gridOptions: GridOptions = this.getGridOptions();
+      this.simulation.setGridOptions(gridOptions);
       this.gridController.setGridOptions(gridOptions);
       this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
       this.draw();
@@ -163,6 +169,16 @@ class PaxelRenderer {
 
 
   //#region DRAW
+  private requireActiveLayer() {
+    if (!this.gridController) {
+      throw new TypeError("Grid is not initialized");
+    }
+
+    if (!this.gridController.getLayer()) {
+      throw new Error("No active layer");
+    }
+  }
+
   drawAt(
     x: number,
     y: number,
@@ -173,6 +189,7 @@ class PaxelRenderer {
       this.setActiveLayer(targetLayer);
     }
 
+    this.requireActiveLayer();
     const drawColor = color ?? this.defaultDrawColor;
     this.gridController.setCellAtPosition(x, y, drawColor);
     this.draw();
@@ -187,6 +204,7 @@ class PaxelRenderer {
       this.setActiveLayer(targetLayer);
     }
 
+    this.requireActiveLayer();
     this.gridController.removeCellAtPosition(x, y);
     this.draw();
   }
@@ -201,6 +219,7 @@ class PaxelRenderer {
       this.setActiveLayer(targetLayer);
     }
 
+    this.requireActiveLayer();
     const drawColor = color ?? this.defaultDrawColor;
     this.gridController.setCellInGrid(row, column, drawColor);
     this.draw();
@@ -229,6 +248,8 @@ class PaxelRenderer {
       this.setActiveLayer(targetLayer);
     }
 
+    this.requireActiveLayer();
+
     for (const pixel of pixels) {
       const drawColor = pixel.color ?? this.defaultDrawColor;
       this.gridController.setCellInGrid(pixel.row, pixel.column, drawColor);
@@ -246,6 +267,7 @@ class PaxelRenderer {
       this.setActiveLayer(targetLayer);
     }
 
+    this.requireActiveLayer();
     this.gridController.removeCell(row, column);
     this.draw();
   }
@@ -304,8 +326,7 @@ class PaxelRenderer {
   setLoopDuration(
     loopTime: number
   ) {
-    const loopMs = loopTime * 1000;
-    this.simulation.loopSystem.setLoopAfter(loopMs);
+    this.simulation.setLoopDuration(loopTime);
   }
 
   applyLoop(layerName: string, apply: boolean = true) {
@@ -351,8 +372,8 @@ class PaxelRenderer {
 
     const layer = this.layersController.create(name);
 
-    if (this.gridController?.getLayer() === undefined) {
-      this.gridController?.setLayer(this.layersController.getByIndex(0));
+    if (this.gridController && !this.gridController.getLayer()) {
+      this.gridController.setLayer(this.layersController.getByIndex(0));
     }
 
     const { force, loop, collision } = addLayerConfig;
@@ -386,6 +407,8 @@ class PaxelRenderer {
       const nextLayer = this.layersController.getByIndex(0);
       if (nextLayer) {
         this.gridController.setLayer(nextLayer);
+      } else {
+        this.gridController.clearLayer();
       }
     }
 
@@ -395,8 +418,8 @@ class PaxelRenderer {
   }
 
   getActiveLayer() {
-    const activeLayer = this.gridController.getLayer();
-    return activeLayer.name;
+    const activeLayer = this.gridController?.getLayer();
+    return activeLayer?.name ?? "";
   }
 
   setActiveLayer(name: string) {
@@ -426,6 +449,7 @@ class PaxelRenderer {
 
   changeLayerOrder(name: string, index: number) {
     this.layersController.changeOrder(name, index);
+    this.draw();
   }
 
   clearLayer(name: string) {
@@ -478,6 +502,29 @@ class PaxelRenderer {
     return true;
   }
 
+  setLayerProcedures(
+    layerName: string,
+    chain: readonly ParticleProcedureSpec[],
+  ): boolean {
+    const layer = this.layersController.getByName(layerName);
+
+    if (!layer) {
+      error("Cannot apply procedures to missing layer:", layerName);
+      return false;
+    }
+
+    if (!this.simulation.setLayerProcedures(layer, chain)) {
+      return false;
+    }
+
+    this.draw();
+    return true;
+  }
+
+  renderFrame(frameIndex: number): boolean {
+    return this.simulation.renderFrame(frameIndex);
+  }
+
   start() {
     this.simulation.start();
   }
@@ -503,7 +550,7 @@ class PaxelRenderer {
       this.getGridOptions(),
       [
         ...this.simulation.modRenderParticles,
-        ...this.layersController.getParticles(),
+        ...this.simulation.getRenderParticles(),
       ],
       this.simulation.playbackTimeSeconds,
       this.modSelection.active,

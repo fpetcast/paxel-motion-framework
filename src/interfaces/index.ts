@@ -5,6 +5,21 @@ export type {
 } from "./renderer";
 
 export type {
+  ProcedureContext,
+  ProcedureGrid,
+  ProcedureName,
+  ProcedureParticle,
+  ProcedureSpeed,
+  ProcedureTime,
+  TranslateProcedureSpec,
+  OrderedDitherProcedureSpec,
+  OscillateProcedureSpec,
+  NoiseDisplaceProcedureSpec,
+  VisibilityPulseProcedureSpec,
+  ParticleProcedureSpec,
+} from "./procedures";
+
+export type {
   LayersSource,
   SimulationConfig,
   SimulationContext,

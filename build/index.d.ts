@@ -27,6 +27,7 @@ declare class PaxelParticle {
     height: number;
     color?: string;
     brightness?: number;
+    id?: string;
   });
   setPosition(x: number, y: number): void;
   setSize(width: number, height: number): void;
@@ -67,6 +68,11 @@ declare class Layer implements ILayer {
   constructor(params: ILayerParams);
   private getUuid;
 }
+interface GridOptions {
+  rows: number;
+  columns: number;
+  cellSize: number;
+}
 interface LayerCollisionOptions {
   colliders?: string[];
   stopOnBounds?: boolean;
@@ -96,6 +102,7 @@ interface SimulationContext {
   layers: LayersSource;
   canvas: HTMLCanvasElement;
   onFrame: () => void;
+  grid?: GridOptions;
 }
 interface SimulationConfig {
   targetFPS?: number;
@@ -132,6 +139,91 @@ interface PixelWrite {
   column: number;
   color?: string;
 }
+type ProcedureSpeed = 1 | 2 | 4;
+interface ProcedureGrid {
+  readonly rows: number;
+  readonly columns: number;
+  readonly cellSize: number;
+}
+interface ProcedureTime {
+  readonly timeSeconds: number;
+  readonly frameIndex: number;
+  readonly loopDurationSeconds: number;
+  readonly loopTimeSeconds: number;
+  readonly loopPhase: number;
+}
+interface ProcedureContext {
+  readonly grid: ProcedureGrid;
+  readonly time: ProcedureTime;
+}
+interface ProcedureParticle {
+  readonly id: string;
+  readonly sourceId: string;
+  readonly row: number;
+  readonly column: number;
+  readonly ordinal: number;
+  readonly position: {
+    readonly x: number;
+    readonly y: number;
+  };
+  readonly size: {
+    readonly x: number;
+    readonly y: number;
+  };
+  readonly color: string;
+  readonly brightness: number;
+  readonly visible: boolean;
+}
+interface TranslateProcedureSpec {
+  readonly name: "translate";
+  readonly options: {
+    readonly x: number;
+    readonly y: number;
+  };
+}
+interface OrderedDitherProcedureSpec {
+  readonly name: "ordered-dither";
+  readonly options: {
+    readonly palette: readonly string[];
+    readonly matrix: "bayer4";
+    readonly strength: number;
+    readonly contrast: number;
+    readonly brightness: number;
+    readonly alphaThreshold: number;
+  };
+}
+interface OscillateProcedureSpec {
+  readonly name: "oscillate";
+  readonly options: {
+    readonly amplitudeX: number;
+    readonly amplitudeY: number;
+    readonly spatialPhaseX: number;
+    readonly spatialPhaseY: number;
+    readonly cyclesPerLoop: ProcedureSpeed;
+    readonly phase: number;
+    readonly snapToGrid: boolean;
+  };
+}
+interface NoiseDisplaceProcedureSpec {
+  readonly name: "noise-displace";
+  readonly options: {
+    readonly amplitude: number;
+    readonly updatesPerLoop: 8 | 16 | 32;
+    readonly seed: number;
+    readonly phase: number;
+    readonly snapToGrid: boolean;
+  };
+}
+interface VisibilityPulseProcedureSpec {
+  readonly name: "visibility-pulse";
+  readonly options: {
+    readonly cyclesPerLoop: ProcedureSpeed;
+    readonly dutyCycle: number;
+    readonly phase: number;
+  };
+}
+type ParticleProcedureSpec = TranslateProcedureSpec | OrderedDitherProcedureSpec | OscillateProcedureSpec | NoiseDisplaceProcedureSpec | VisibilityPulseProcedureSpec;
+type ProcedureName = ParticleProcedureSpec["name"];
 /** Built-in mod options. Public, but the registry remains internal in Phase 2. */
 type PalettePreset = "gameboy" | "pico8" | "cga" | "mono";
 type PlainModOptions = Record<string, never>;
@@ -188,6 +280,7 @@ declare class PaxelRenderer {
   setBackgroundColor(color: string): void;
   private setCanvas;
   updateConfig(config: UpdatePaxelRendererConfig): void;
+  private requireActiveLayer;
   drawAt(x: number, y: number, color?: string, targetLayer?: string): void;
   removeAt(x: number, y: number, targetLayer?: string): void;
   putPixel(row: number, column: number, color?: string, targetLayer?: string): void;
@@ -238,6 +331,8 @@ declare class PaxelRenderer {
    * shader failure. Option updates for the active mod reuse the program.
    */
   setMod<K extends ModName>(name: K, options?: ModOptions<K>): boolean;
+  setLayerProcedures(layerName: string, chain: readonly ParticleProcedureSpec[]): boolean;
+  renderFrame(frameIndex: number): boolean;
   start(): void;
   reset(): void;
   stop(): void;
@@ -245,4 +340,4 @@ declare class PaxelRenderer {
   private getCellSize;
   private getGridOptions;
 }
-export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type PaletteModOptions, type PalettePreset, PaxelRenderer, type PaxelRendererConfig, type PhosphorModOptions, type PixelWrite, type PlainModOptions, type SimulationConfig, type SimulationContext, type UpdatePaxelRendererConfig };
+export { type CollisionSystemOptions, type CrtModOptions, type ForceSystemOptions, type LayersSource, type LcdModOptions, type LoopSystemOptions, type ModName, type ModOptions, type ModOptionsMap, type NoiseDisplaceProcedureSpec, type OrderedDitherProcedureSpec, type OscillateProcedureSpec, type PaletteModOptions, type PalettePreset, type ParticleProcedureSpec, PaxelRenderer, type PaxelRendererConfig, type PhosphorModOptions, type PixelWrite, type PlainModOptions, type ProcedureContext, type ProcedureGrid, type ProcedureName, type ProcedureParticle, type ProcedureSpeed, type ProcedureTime, type SimulationConfig, type SimulationContext, type TranslateProcedureSpec, type UpdatePaxelRendererConfig, type VisibilityPulseProcedureSpec };

@@ -39,6 +39,11 @@ class LayersController {
       this.layers.splice(dropLayerIndex, 1);
       this.updateIndexesLookup(dropLayerIndex);
       this.lookup.delete(name);
+
+      if (this.active === name) {
+        this.active = this.layers[0]?.name ?? "";
+      }
+
       return dropLayerIndex;
     } else {
       error('Cannot find layer: ', name);
@@ -147,7 +152,7 @@ class LayersController {
   }
 
   getActive() {
-    return this.getByName(this.active) as Layer;
+    return this.getByName(this.active);
   }
 
   getParticles(filterOptions?: {

@@ -321,3 +321,60 @@ describe('PaxelRenderer batch pixel writes before init', () => {
     expect(() => renderer.putPixels([{ row: 0, column: 0 }])).toThrow(TypeError);
   });
 });
+
+describe('PaxelRenderer procedures, ordering and empty layers', () => {
+  it('applies a valid procedure chain and rejects missing layers/invalid chains', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { renderer, main } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    expect(renderer.setLayerProcedures('main', [
+      { name: 'translate', options: { x: 1, y: 0 } },
+    ])).toBe(true);
+    expect(renderer.setLayerProcedures('missing', [])).toBe(false);
+    expect(renderer.setLayerProcedures('main', [{ name: 'missing', options: {} }] as never)).toBe(false);
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(main.particles).toHaveLength(0);
+  });
+
+  it('delegates deterministic manual frame rendering', () => {
+    const { renderer } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    expect(renderer.renderFrame(0)).toBe(true);
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(renderer.renderFrame(1)).toBe(true);
+    expect(drawSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('redraws after reordering layers', () => {
+    const { renderer } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    renderer.changeLayerOrder('other', 0);
+
+    expect(renderer.getLayers()).toEqual(['other', 'main']);
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an empty active layer safe after deleting the final layer', () => {
+    const { renderer } = createRendererHarness();
+
+    renderer.removeLayerByName('main');
+    expect(renderer.removeLayerByName('other')).toBe(0);
+    expect(renderer.getLayers()).toEqual([]);
+    expect(renderer.getActiveLayer()).toBe('');
+    expect(() => renderer.putPixels([{ row: 0, column: 0 }])).toThrow('No active layer');
+  });
+
+  it('rejects invalid loop durations without changing the previous duration', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { renderer } = createRendererHarness();
+    const loopSpy = vi.spyOn(LoopSystem.prototype, 'setLoopAfter');
+
+    renderer.setLoopDuration(0);
+    renderer.setLoopDuration(Number.NaN);
+
+    expect(loopSpy).not.toHaveBeenCalled();
+  });
+});
