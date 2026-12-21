@@ -11,12 +11,23 @@ export type {
   ProcedureParticle,
   ProcedureSpeed,
   ProcedureTime,
+  TranslateProcedureOptions,
+  OrderedDitherProcedureOptions,
+  OscillateProcedureOptions,
+  NoiseDisplaceProcedureOptions,
+  VisibilityPulseProcedureOptions,
   TranslateProcedureSpec,
   OrderedDitherProcedureSpec,
   OscillateProcedureSpec,
   NoiseDisplaceProcedureSpec,
   VisibilityPulseProcedureSpec,
+  TranslateProcedureInput,
+  OrderedDitherProcedureInput,
+  OscillateProcedureInput,
+  NoiseDisplaceProcedureInput,
+  VisibilityPulseProcedureInput,
   ParticleProcedureSpec,
+  ParticleProcedureInput,
 } from "./procedures";
 
 export type {

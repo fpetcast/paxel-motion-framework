@@ -11,8 +11,12 @@ class LoopSystem extends SystemAbstract {
   constructor(options: LoopSystemOptions = {}) {
     super();
 
-    this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+    this.loopAfter = this.validDuration(options.loopAfterMs);
     this.loopTimer = this.loopAfter;
+  }
+
+  get loopAfterMs() {
+    return this.loopAfter;
   }
 
   update(time: number) {
@@ -42,7 +46,19 @@ class LoopSystem extends SystemAbstract {
   }
 
   setLoopAfter(after: number) {
-    this.loopAfter = after;
+    if (this.isValidDuration(after)) {
+      this.loopAfter = after;
+    }
+  }
+
+  private validDuration(value: number | undefined): number {
+    return value !== undefined && this.isValidDuration(value)
+      ? value
+      : DEFAULT_LOOP_AFTER_MS;
+  }
+
+  private isValidDuration(value: number): boolean {
+    return typeof value === "number" && Number.isFinite(value) && value > 0;
   }
 
   private loop(layer: ILayerInstance) {

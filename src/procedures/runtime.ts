@@ -114,18 +114,26 @@ class ParticleProcedureRuntime {
   private readonly states = new Map<string, LayerProcedureState>();
   private readonly proxies = new Map<Layer, Layer>();
   private orderedProxies: Layer[] = [];
-  private time: ProcedureTime = {
-    timeSeconds: 0,
-    frameIndex: 0,
-    loopDurationSeconds: DEFAULT_LOOP_SECONDS,
-    loopTimeSeconds: 0,
-    loopPhase: 0,
-  };
+  private time: ProcedureTime;
 
   constructor(
     private readonly source: LayersSource,
     private grid: ProcedureGrid,
-  ) {}
+    initialLoopDurationSeconds: number = DEFAULT_LOOP_SECONDS,
+  ) {
+    const loopDurationSeconds = Number.isFinite(initialLoopDurationSeconds) &&
+      initialLoopDurationSeconds > 0
+      ? initialLoopDurationSeconds
+      : DEFAULT_LOOP_SECONDS;
+
+    this.time = {
+      timeSeconds: 0,
+      frameIndex: 0,
+      loopDurationSeconds,
+      loopTimeSeconds: 0,
+      loopPhase: 0,
+    };
+  }
 
   hasChains(): boolean {
     return this.states.size > 0;
@@ -137,7 +145,9 @@ class ParticleProcedureRuntime {
   }
 
   setLoopDuration(seconds: number): void {
-    const loopDurationSeconds = seconds > 0 ? seconds : DEFAULT_LOOP_SECONDS;
+    const loopDurationSeconds = Number.isFinite(seconds) && seconds > 0
+      ? seconds
+      : DEFAULT_LOOP_SECONDS;
     this.time = {
       ...this.time,
       loopDurationSeconds,

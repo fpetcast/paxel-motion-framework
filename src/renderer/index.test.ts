@@ -110,7 +110,7 @@ describe('PaxelRenderer shell', () => {
     const renderer = createRenderer();
     const loopSpy = vi.spyOn(LoopSystem.prototype, 'setLoopAfter');
 
-    renderer.setLoopDuration(2);
+    expect(renderer.setLoopDuration(2)).toBe(true);
 
     expect(loopSpy).toHaveBeenCalledWith(2000);
   });
@@ -270,6 +270,21 @@ describe('PaxelRenderer batch pixel writes', () => {
     expect(drawSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('rejects non-integer coordinates before mutating the layer', () => {
+    const { renderer, main, other } = createRendererHarness();
+    const drawSpy = vi.spyOn(renderer, 'draw');
+
+    expect(() => renderer.putPixels([
+      { row: 0, column: 0, color: '#ffffff' },
+      { row: 0.5, column: 1, color: '#ffffff' },
+    ], 'other')).toThrow('integer row and column');
+
+    expect(main.particles).toHaveLength(0);
+    expect(other.particles).toHaveLength(0);
+    expect(renderer.getActiveLayer()).toBe('main');
+    expect(drawSpy).not.toHaveBeenCalled();
+  });
+
   it('falls back to the default draw color', () => {
     const { renderer, main } = createRendererHarness('#123456');
 
@@ -320,6 +335,12 @@ describe('PaxelRenderer batch pixel writes before init', () => {
 
     expect(() => renderer.putPixels([{ row: 0, column: 0 }])).toThrow(TypeError);
   });
+
+  it('rejects invalid coordinates before grid initialization', () => {
+    const renderer = createRenderer();
+
+    expect(() => renderer.putPixels([{ row: 0.25, column: 0 }])).toThrow('integer row and column');
+  });
 });
 
 describe('PaxelRenderer procedures, ordering and empty layers', () => {
@@ -330,6 +351,8 @@ describe('PaxelRenderer procedures, ordering and empty layers', () => {
 
     expect(renderer.setLayerProcedures('main', [
       { name: 'translate', options: { x: 1, y: 0 } },
+      { name: 'oscillate', options: { amplitudeY: 1 } },
+      { name: 'noise-displace' },
     ])).toBe(true);
     expect(renderer.setLayerProcedures('missing', [])).toBe(false);
     expect(renderer.setLayerProcedures('main', [{ name: 'missing', options: {} }] as never)).toBe(false);
@@ -372,8 +395,8 @@ describe('PaxelRenderer procedures, ordering and empty layers', () => {
     const { renderer } = createRendererHarness();
     const loopSpy = vi.spyOn(LoopSystem.prototype, 'setLoopAfter');
 
-    renderer.setLoopDuration(0);
-    renderer.setLoopDuration(Number.NaN);
+    expect(renderer.setLoopDuration(0)).toBe(false);
+    expect(renderer.setLoopDuration(Number.NaN)).toBe(false);
 
     expect(loopSpy).not.toHaveBeenCalled();
   });

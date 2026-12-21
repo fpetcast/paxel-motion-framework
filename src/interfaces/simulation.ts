@@ -24,7 +24,7 @@ export interface SimulationContext {
 
 export interface SimulationConfig {
   targetFPS?: number;        // default 15
-  maxFPS?: number;           // default 60, guard accepted by setFPS only
+  maxFPS?: number;           // default 60, upper bound validated by setFPS
   loop?: LoopSystemOptions;
   force?: ForceSystemOptions;
   collision?: CollisionSystemOptions;

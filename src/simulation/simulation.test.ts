@@ -130,6 +130,23 @@ describe('Simulation', () => {
     expect(particle.position).toEqual({ x: 10, y: 0 });
   });
 
+  it('rejects non-positive and non-finite FPS values', () => {
+    const clock = installFrameClock();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { simulation, particle } = setupMovingParticle();
+
+    simulation.setFPS(0);
+    simulation.setFPS(-10);
+    simulation.setFPS(Number.NaN);
+    simulation.setFPS(Number.POSITIVE_INFINITY);
+
+    simulation.start();
+    clock.advance(100);
+
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(particle.position).toEqual({ x: 10, y: 0 });
+  });
+
   it('rewinds every layer and particle on reset, including hidden ones', () => {
     const { simulation, layers, onFrame } = createSimulation();
     const visibleLayer = layers.create('visible');

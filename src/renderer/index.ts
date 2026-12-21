@@ -10,7 +10,7 @@ import { IAddLayerConfig } from "../interfaces/layers";
 import { Simulation } from "../simulation/simulation";
 import { ModSelection } from "../mods/selection";
 import type { ModName, ModOptions } from "../interfaces/mods";
-import type { ParticleProcedureSpec } from "../interfaces/procedures";
+import type { ParticleProcedureInput } from "../interfaces/procedures";
 import { error, warn } from "../utils/log";
 
 class PaxelRenderer {
@@ -244,6 +244,18 @@ class PaxelRenderer {
       return;
     }
 
+    pixels.forEach((pixel, index) => {
+      if (
+        !pixel ||
+        !Number.isInteger(pixel.row) ||
+        !Number.isInteger(pixel.column)
+      ) {
+        throw new TypeError(
+          `Pixel write ${index} must have integer row and column`
+        );
+      }
+    });
+
     if (targetLayer) {
       this.setActiveLayer(targetLayer);
     }
@@ -325,8 +337,8 @@ class PaxelRenderer {
    */
   setLoopDuration(
     loopTime: number
-  ) {
-    this.simulation.setLoopDuration(loopTime);
+  ): boolean {
+    return this.simulation.setLoopDuration(loopTime);
   }
 
   applyLoop(layerName: string, apply: boolean = true) {
@@ -502,9 +514,14 @@ class PaxelRenderer {
     return true;
   }
 
+  /**
+   * Replaces the render-only procedure chain for one layer.
+   * Returns false for a missing layer or invalid options without changing the
+   * previous chain. An empty array removes every procedure from the layer.
+   */
   setLayerProcedures(
     layerName: string,
-    chain: readonly ParticleProcedureSpec[],
+    chain: readonly ParticleProcedureInput[],
   ): boolean {
     const layer = this.layersController.getByName(layerName);
 
@@ -521,6 +538,10 @@ class PaxelRenderer {
     return true;
   }
 
+  /**
+   * Renders an exact fixed-step frame while playback is stopped. A backward
+   * index rewinds and replays; invalid indices or running playback return false.
+   */
   renderFrame(frameIndex: number): boolean {
     return this.simulation.renderFrame(frameIndex);
   }

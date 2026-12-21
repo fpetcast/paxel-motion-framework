@@ -71,6 +71,26 @@ describe('LoopSystem', () => {
     expect(system.checkLoop()).toBe(true);
   });
 
+  it('falls back to the default for invalid constructor durations', () => {
+    const system = new LoopSystem({ loopAfterMs: -10 });
+
+    expect(system.loopAfterMs).toBe(2000);
+    system.update(1999);
+    expect(system.checkLoop()).toBe(false);
+    system.update(1);
+    expect(system.checkLoop()).toBe(true);
+  });
+
+  it('ignores invalid loop duration updates', () => {
+    const system = new LoopSystem({ loopAfterMs: 100 });
+
+    system.setLoopAfter(0);
+    system.setLoopAfter(Number.NaN);
+    expect(system.loopAfterMs).toBe(100);
+    system.update(100);
+    expect(system.checkLoop()).toBe(true);
+  });
+
   it('accepts a new loop duration', () => {
     const system = new LoopSystem({ loopAfterMs: 100 });
 

@@ -44,6 +44,23 @@ function cloneParticle(
   };
 }
 
+function moveParticle(
+  particle: ProcedureParticle,
+  dx: number,
+  dy: number,
+  cellSize: number,
+): ProcedureParticle {
+  const size = Math.max(1, cellSize);
+  const x = particle.position.x + dx;
+  const y = particle.position.y + dy;
+
+  return cloneParticle(particle, {
+    position: { x, y },
+    row: Math.floor(y / size),
+    column: Math.floor(x / size),
+  });
+}
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -114,21 +131,15 @@ const translate = defineProcedure<TranslateProcedureSpec["options"]>({
   timeDependent: false,
   normalizeOptions: normalizeTranslateOptions,
   evaluate(input, options, context) {
-    const dx = options.x * context.grid.cellSize;
-    const dy = options.y * context.grid.cellSize;
+    const cellSize = context.grid.cellSize;
+    const dx = options.x * cellSize;
+    const dy = options.y * cellSize;
 
     if (dx === 0 && dy === 0) {
       return input;
     }
 
-    return input.map((particle) =>
-      cloneParticle(particle, {
-        position: {
-          x: particle.position.x + dx,
-          y: particle.position.y + dy,
-        },
-      }),
-    );
+    return input.map((particle) => moveParticle(particle, dx, dy, cellSize));
   },
 });
 
@@ -210,12 +221,7 @@ const oscillate = defineProcedure<OscillateProcedureSpec["options"]>({
       const x = options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX;
       const y = options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY;
 
-      return cloneParticle(particle, {
-        position: {
-          x: particle.position.x + x,
-          y: particle.position.y + y,
-        },
-      });
+      return moveParticle(particle, x, y, cellSize);
     });
   },
 });
@@ -245,12 +251,7 @@ const noiseDisplace = defineProcedure<NoiseDisplaceProcedureSpec["options"]>({
       const x = options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX;
       const y = options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY;
 
-      return cloneParticle(particle, {
-        position: {
-          x: particle.position.x + x,
-          y: particle.position.y + y,
-        },
-      });
+      return moveParticle(particle, x, y, cellSize);
     });
   },
 });
@@ -287,5 +288,3 @@ export function getBuiltinProcedure(
 ): ParticleProcedureDefinition | undefined {
   return BUILTIN_PROCEDURES.find((definition) => definition.name === name);
 }
-
-

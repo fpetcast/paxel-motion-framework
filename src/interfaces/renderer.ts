@@ -22,9 +22,9 @@ export interface PaxelRendererConfig {
 /**
  * One pixel write in a renderer batch.
  *
- * Coordinates use the same grid convention as `putPixel(row, column, …)`;
- * integer values are expected. An omitted `color` falls back to the renderer
- * default draw color.
+ * Coordinates use the same grid convention as `putPixel(row, column, …)` and
+ * must be integers. An omitted `color` falls back to the renderer default draw
+ * color.
  */
 export interface PixelWrite {
   row: number;

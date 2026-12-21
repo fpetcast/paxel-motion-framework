@@ -967,8 +967,11 @@ const DEFAULT_LOOP_AFTER_MS = 2e3;
 var LoopSystem = class extends SystemAbstract {
 	constructor(options = {}) {
 		super();
-		this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+		this.loopAfter = this.validDuration(options.loopAfterMs);
 		this.loopTimer = this.loopAfter;
+	}
+	get loopAfterMs() {
+		return this.loopAfter;
 	}
 	update(time) {
 		this.loopTimer -= time;
@@ -989,7 +992,13 @@ var LoopSystem = class extends SystemAbstract {
 		this.loopTimer = this.loopAfter;
 	}
 	setLoopAfter(after) {
-		this.loopAfter = after;
+		if (this.isValidDuration(after)) this.loopAfter = after;
+	}
+	validDuration(value) {
+		return value !== void 0 && this.isValidDuration(value) ? value : DEFAULT_LOOP_AFTER_MS;
+	}
+	isValidDuration(value) {
+		return typeof value === "number" && Number.isFinite(value) && value > 0;
 	}
 	loop(layer) {
 		layer.particles.forEach((particle) => {
@@ -1141,6 +1150,19 @@ function cloneParticle(particle, changes = {}) {
 		visible: changes.visible ?? particle.visible
 	};
 }
+function moveParticle(particle, dx, dy, cellSize) {
+	const size = Math.max(1, cellSize);
+	const x = particle.position.x + dx;
+	const y = particle.position.y + dy;
+	return cloneParticle(particle, {
+		position: {
+			x,
+			y
+		},
+		row: Math.floor(y / size),
+		column: Math.floor(x / size)
+	});
+}
 function clamp01(value) {
 	return Math.min(1, Math.max(0, value));
 }
@@ -1201,13 +1223,11 @@ const BUILTIN_DEFINITIONS = [
 		timeDependent: false,
 		normalizeOptions: normalizeTranslateOptions,
 		evaluate(input, options, context) {
-			const dx = options.x * context.grid.cellSize;
-			const dy = options.y * context.grid.cellSize;
+			const cellSize = context.grid.cellSize;
+			const dx = options.x * cellSize;
+			const dy = options.y * cellSize;
 			if (dx === 0 && dy === 0) return input;
-			return input.map((particle) => cloneParticle(particle, { position: {
-				x: particle.position.x + dx,
-				y: particle.position.y + dy
-			} }));
+			return input.map((particle) => moveParticle(particle, dx, dy, cellSize));
 		}
 	}),
 	defineProcedure({
@@ -1256,12 +1276,7 @@ const BUILTIN_DEFINITIONS = [
 				const angle = 2 * Math.PI * (options.cyclesPerLoop * phase + options.spatialPhaseX * particle.column + options.spatialPhaseY * particle.row);
 				const rawX = options.amplitudeX * Math.sin(angle) * cellSize;
 				const rawY = options.amplitudeY * Math.sin(angle) * cellSize;
-				const x = options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX;
-				const y = options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY;
-				return cloneParticle(particle, { position: {
-					x: particle.position.x + x,
-					y: particle.position.y + y
-				} });
+				return moveParticle(particle, options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX, options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY, cellSize);
 			});
 		}
 	}),
@@ -1280,12 +1295,7 @@ const BUILTIN_DEFINITIONS = [
 				const yNoise = unitFromHash(mixHash(identity, options.seed, 1)) * 2 - 1;
 				const rawX = xNoise * options.amplitude * cellSize;
 				const rawY = yNoise * options.amplitude * cellSize;
-				const x = options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX;
-				const y = options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY;
-				return cloneParticle(particle, { position: {
-					x: particle.position.x + x,
-					y: particle.position.y + y
-				} });
+				return moveParticle(particle, options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX, options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY, cellSize);
 			});
 		}
 	}),
@@ -1415,17 +1425,18 @@ function toDerivedParticles(particles) {
 	});
 }
 var ParticleProcedureRuntime = class {
-	constructor(source, grid) {
+	constructor(source, grid, initialLoopDurationSeconds = DEFAULT_LOOP_SECONDS) {
 		this.source = source;
 		this.grid = grid;
 		this.registry = new ProcedureRegistry();
 		this.states = /* @__PURE__ */ new Map();
 		this.proxies = /* @__PURE__ */ new Map();
 		this.orderedProxies = [];
+		const loopDurationSeconds = Number.isFinite(initialLoopDurationSeconds) && initialLoopDurationSeconds > 0 ? initialLoopDurationSeconds : DEFAULT_LOOP_SECONDS;
 		this.time = {
 			timeSeconds: 0,
 			frameIndex: 0,
-			loopDurationSeconds: DEFAULT_LOOP_SECONDS,
+			loopDurationSeconds,
 			loopTimeSeconds: 0,
 			loopPhase: 0
 		};
@@ -1438,7 +1449,7 @@ var ParticleProcedureRuntime = class {
 		this.clearCaches();
 	}
 	setLoopDuration(seconds) {
-		const loopDurationSeconds = seconds > 0 ? seconds : DEFAULT_LOOP_SECONDS;
+		const loopDurationSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_LOOP_SECONDS;
 		this.time = {
 			...this.time,
 			loopDurationSeconds,
@@ -1590,6 +1601,7 @@ var Simulation = class {
 	}
 	/** Render-only particles produced by the active mod companion. */
 	get modRenderParticles() {
+		if (this.modCompanion) this.procedureRuntime.sync();
 		return this.modCompanion?.getRenderParticles() ?? [];
 	}
 	get frameDuration() {
@@ -1606,8 +1618,8 @@ var Simulation = class {
 		this.stepCount = 0;
 		this.manualFrameSet = false;
 		this.manualFrame = 0;
-		this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
-		this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+		this.targetFPS = this.validFPS(config.targetFPS, DEFAULT_TARGET_FPS);
+		this.maxFPS = this.validFPS(config.maxFPS, DEFAULT_MAX_FPS);
 		this.loopSystem = new LoopSystem(config.loop);
 		this.forceSystem = new ForceSystem(config.force);
 		this.collisionSystem = new CollisionSystem(config.collision);
@@ -1616,17 +1628,18 @@ var Simulation = class {
 			columns: 32,
 			cellSize: Math.max(1, Math.floor(context.canvas.width / 32))
 		};
-		this.procedureRuntime = new ParticleProcedureRuntime(context.layers, grid);
+		this.procedureRuntime = new ParticleProcedureRuntime(context.layers, grid, this.loopSystem.loopAfterMs / 1e3);
 	}
 	setGridOptions(grid) {
 		this.procedureRuntime.setGrid(grid);
 	}
 	setLoopDuration(seconds) {
-		if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+		const loopMs = seconds * 1e3;
+		if (typeof seconds !== "number" || !Number.isFinite(seconds) || !Number.isFinite(loopMs) || seconds <= 0) {
 			warn("Loop duration must be a finite positive number");
 			return false;
 		}
-		this.loopSystem.setLoopAfter(seconds * 1e3);
+		this.loopSystem.setLoopAfter(loopMs);
 		this.procedureRuntime.setLoopDuration(seconds);
 		return true;
 	}
@@ -1702,11 +1715,21 @@ var Simulation = class {
 		if (notify) this.context.onFrame();
 	}
 	setFPS(fps) {
+		if (!this.isValidFPS(fps)) {
+			warn("FPS must be a finite positive number");
+			return;
+		}
 		if (fps > this.maxFPS) {
 			warn("The max fps limit is set to", this.maxFPS);
 			return;
 		}
 		this.targetFPS = fps;
+	}
+	validFPS(value, fallback) {
+		return value !== void 0 && this.isValidFPS(value) ? value : fallback;
+	}
+	isValidFPS(value) {
+		return typeof value === "number" && Number.isFinite(value) && value > 0;
 	}
 	/** Drops a layer from every system, so a removed layer is no longer simulated. */
 	forgetLayer(layer) {
@@ -1779,7 +1802,10 @@ var Simulation = class {
 		if (this.procedureRuntime.hasChains()) {
 			this.procedureRuntime.sync();
 			this.modCompanion?.update(this.frameDuration / 1e3, this.procedureRuntime.getLayersView());
-		} else this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+		} else {
+			if (this.modCompanion) this.procedureRuntime.sync();
+			this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+		}
 	}
 };
 
@@ -2459,6 +2485,9 @@ var PaxelRenderer = class {
 	*/
 	putPixels(pixels, targetLayer) {
 		if (pixels.length === 0) return;
+		pixels.forEach((pixel, index) => {
+			if (!pixel || !Number.isInteger(pixel.row) || !Number.isInteger(pixel.column)) throw new TypeError(`Pixel write ${index} must have integer row and column`);
+		});
 		if (targetLayer) this.setActiveLayer(targetLayer);
 		this.requireActiveLayer();
 		for (const pixel of pixels) {
@@ -2506,7 +2535,7 @@ var PaxelRenderer = class {
 	* @param loopTime seconds before loop
 	*/
 	setLoopDuration(loopTime) {
-		this.simulation.setLoopDuration(loopTime);
+		return this.simulation.setLoopDuration(loopTime);
 	}
 	applyLoop(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
@@ -2607,6 +2636,11 @@ var PaxelRenderer = class {
 		this.draw();
 		return true;
 	}
+	/**
+	* Replaces the render-only procedure chain for one layer.
+	* Returns false for a missing layer or invalid options without changing the
+	* previous chain. An empty array removes every procedure from the layer.
+	*/
 	setLayerProcedures(layerName, chain) {
 		const layer = this.layersController.getByName(layerName);
 		if (!layer) {
@@ -2617,6 +2651,10 @@ var PaxelRenderer = class {
 		this.draw();
 		return true;
 	}
+	/**
+	* Renders an exact fixed-step frame while playback is stopped. A backward
+	* index rewinds and replays; invalid indices or running playback return false.
+	*/
 	renderFrame(frameIndex) {
 		return this.simulation.renderFrame(frameIndex);
 	}

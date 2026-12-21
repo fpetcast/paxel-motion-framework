@@ -53,6 +53,12 @@ class Simulation {
 
   /** Render-only particles produced by the active mod companion. */
   get modRenderParticles() {
+    if (this.modCompanion) {
+      // Draws can happen while playback is stopped, when no step() has run
+      // yet to refresh the proxy layers held by companions such as phosphor.
+      this.procedureRuntime.sync();
+    }
+
     return this.modCompanion?.getRenderParticles() ?? [];
   }
 
@@ -64,8 +70,8 @@ class Simulation {
     private context: SimulationContext,
     config: SimulationConfig = {},
   ) {
-    this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
-    this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+    this.targetFPS = this.validFPS(config.targetFPS, DEFAULT_TARGET_FPS);
+    this.maxFPS = this.validFPS(config.maxFPS, DEFAULT_MAX_FPS);
 
     this.loopSystem = new LoopSystem(config.loop);
     this.forceSystem = new ForceSystem(config.force);
@@ -76,7 +82,11 @@ class Simulation {
       columns: 32,
       cellSize: Math.max(1, Math.floor(context.canvas.width / 32)),
     };
-    this.procedureRuntime = new ParticleProcedureRuntime(context.layers, grid);
+    this.procedureRuntime = new ParticleProcedureRuntime(
+      context.layers,
+      grid,
+      this.loopSystem.loopAfterMs / 1000,
+    );
   }
 
   setGridOptions(grid: GridOptions): void {
@@ -84,12 +94,19 @@ class Simulation {
   }
 
   setLoopDuration(seconds: number): boolean {
-    if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+    const loopMs = seconds * 1000;
+
+    if (
+      typeof seconds !== "number" ||
+      !Number.isFinite(seconds) ||
+      !Number.isFinite(loopMs) ||
+      seconds <= 0
+    ) {
       warn("Loop duration must be a finite positive number");
       return false;
     }
 
-    this.loopSystem.setLoopAfter(seconds * 1000);
+    this.loopSystem.setLoopAfter(loopMs);
     this.procedureRuntime.setLoopDuration(seconds);
     return true;
   }
@@ -197,12 +214,25 @@ class Simulation {
   }
 
   setFPS(fps: number) {
+    if (!this.isValidFPS(fps)) {
+      warn("FPS must be a finite positive number");
+      return;
+    }
+
     if (fps > this.maxFPS) {
       warn("The max fps limit is set to", this.maxFPS);
       return;
     }
 
     this.targetFPS = fps;
+  }
+
+  private validFPS(value: number | undefined, fallback: number): number {
+    return value !== undefined && this.isValidFPS(value) ? value : fallback;
+  }
+
+  private isValidFPS(value: number): boolean {
+    return typeof value === "number" && Number.isFinite(value) && value > 0;
   }
 
   /** Drops a layer from every system, so a removed layer is no longer simulated. */
@@ -344,6 +374,11 @@ class Simulation {
       this.procedureRuntime.sync();
       this.modCompanion?.update(this.frameDuration / 1000, this.procedureRuntime.getLayersView());
     } else {
+      if (this.modCompanion) {
+        // Keep any proxy references retained by a companion in sync after the
+        // last procedure chain has been removed.
+        this.procedureRuntime.sync();
+      }
       this.modCompanion?.update(this.frameDuration / 1000, this.context.layers);
     }
   }

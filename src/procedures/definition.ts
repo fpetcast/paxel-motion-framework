@@ -8,7 +8,7 @@ import type {
 export interface ParticleProcedureDefinition<O extends object = Record<string, unknown>> {
   readonly name: ParticleProcedureSpec["name"];
   readonly timeDependent: boolean;
-  normalizeOptions(input: Readonly<Record<string, unknown>>): O;
+  normalizeOptions(input: unknown): O;
   evaluate(
     input: readonly ProcedureParticle[],
     options: Readonly<O>,

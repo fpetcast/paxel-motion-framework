@@ -5,6 +5,8 @@ import { createParticle } from "../test/helpers/fixtures";
 import { createSimulation } from "../test/helpers/simulation";
 import { getBuiltinProcedure } from "../procedures/builtins";
 import { installFrameClock } from "../test/helpers/frame-clock";
+import { PhosphorCompanion } from "../mods/phosphor/companion";
+import { normalizePhosphorOptions } from "../mods/phosphor/options";
 
 const translate: ParticleProcedureSpec = {
   name: "translate",
@@ -146,5 +148,73 @@ describe("Particle Procedure runtime integration", () => {
     simulation.start();
     expect(simulation.renderFrame(1)).toBe(false);
     simulation.stop();
+  });
+
+  it("rejects invalid manual frame indices without drawing", () => {
+    const { simulation, onFrame } = setup();
+
+    expect(simulation.renderFrame(-1)).toBe(false);
+    expect(simulation.renderFrame(1.5)).toBe(false);
+    expect(simulation.renderFrame(Number.NaN)).toBe(false);
+    expect(simulation.renderFrame(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(onFrame).not.toHaveBeenCalled();
+  });
+
+  it("uses the loop duration configured at construction for procedures", () => {
+    const created = createSimulation({
+      config: { targetFPS: 10, loop: { loopAfterMs: 1000 } },
+    });
+    const layer = created.layers.create("main");
+    layer.particles.push(createParticle(0, 0, 8));
+    created.simulation.setGridOptions({ rows: 16, columns: 16, cellSize: 8 });
+    created.simulation.setLayerProcedures(layer, [oscillate]);
+
+    // Five 100 ms steps put playback at 0.5 s: half of the configured 1 s
+    // loop, not a quarter of the 2 s default.
+    created.simulation.renderFrame(5);
+
+    expect(created.simulation.getRenderParticles()[0].position.y).toBe(0);
+  });
+
+  it("rewinds physics consistently on manual frames and matches playback", () => {
+    const clock = installFrameClock();
+    const { simulation, layer, source } = setup();
+    simulation.forceSystem.upsertForce("wind", { x: 1, y: 0 });
+    simulation.forceSystem.addForceToLayer(layer, "wind");
+    simulation.forceSystem.apply(layer);
+
+    simulation.renderFrame(3);
+    expect(source.position.x).toBe(24);
+
+    simulation.renderFrame(1);
+    expect(source.position.x).toBe(8);
+
+    simulation.reset();
+    simulation.start();
+    clock.advance(100);
+    clock.advance(100);
+    clock.advance(100);
+    expect(source.position.x).toBe(24);
+    simulation.stop();
+  });
+
+  it("hides phosphor afterimages after the last chain is removed", () => {
+    const { simulation, layer } = setup();
+    simulation.setModCompanion(
+      new PhosphorCompanion(normalizePhosphorOptions({})),
+    );
+    simulation.setLayerProcedures(layer, [translate]);
+    simulation.renderFrame(2);
+    simulation.setLayerProcedures(layer, [
+      { name: "translate", options: { x: 2 } },
+    ]);
+    simulation.renderFrame(3);
+
+    expect(simulation.modRenderParticles).toHaveLength(1);
+
+    simulation.setLayerProcedures(layer, []);
+    layer.visible = false;
+
+    expect(simulation.modRenderParticles).toHaveLength(0);
   });
 });

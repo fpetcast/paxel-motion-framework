@@ -57,7 +57,7 @@ class ProcedureRegistry {
     const spec = {
       name: definition.name,
       options,
-    } as ParticleProcedureSpec;
+    } as unknown as ParticleProcedureSpec;
 
     return { spec, definition, options };
   }
