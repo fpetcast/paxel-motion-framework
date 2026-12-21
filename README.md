@@ -7,6 +7,7 @@ A lightweight **pixel art** and **environment simulation** framework for HTML Ca
 
 - 🖌 **Pixel‑perfect rendering** for authentic retro aesthetics
 - 🕹 **Pluggable mods**: plain, palette, LCD, CRT and phosphor looks with typed options
+- 🧬 **Particle procedures**: composable render-only chains for dithering, motion, noise and pulsing
 - 🌦 **Environment simulation**: forces, collisions and physics
 - 🧩 Modular API for drawing, animating, and composing scenes
 - ⚡ Optimized for performance in modern browsers with webgl
@@ -47,7 +48,7 @@ npm test            # Vitest, headless
 npm run build       # regenerate build/
 ```
 
-Unit tests cover the simulation core and mod runtime. The mod gallery runs against the built files: serve the repository root over HTTP and open `demos/mod-gallery.html` (browsers do not load ES modules from `file://`).
+Unit tests cover the simulation core, particle procedures, batch writes, renderer helpers and mod runtime. Browser smoke demos run against the built files: serve the repository root over HTTP and open `demos/mod-gallery.html`, `demos/batch-write-smoke.html` or `demos/procedure-smoke.html` (browsers do not load ES modules from `file://`).
 
 ---
 
@@ -133,6 +134,39 @@ effect(paxelRenderer, config, 50, "#ffffff");
 
 Using **putPixel** method we can show pixels at specific positions
 based on the grid defined in configuration.
+
+When many positions change at once, use **putPixels** to write them in a single
+pass and redraw the canvas once. It takes an array of `PixelWrite` records
+(`row`, `column`, optional `color`) and an optional target layer.
+
+```typescript
+import { PaxelRenderer, type PixelWrite } from "./build";
+
+paxelRenderer.addLayer("above-default-layer");
+
+const cells: PixelWrite[] = [
+  { row: 2, column: 4, color: "#ffffff" },
+  { row: 2, column: 5, color: "#ffffff" },
+  { row: 3, column: 4, color: "#ffcc00" },
+];
+
+paxelRenderer.putPixels(cells, "above-default-layer");
+```
+
+Positions are applied in order: a repeated integer coordinate keeps the last
+color and does not create a second particle. Coordinates must be integers; a
+non-integer batch is rejected before mutating the layer or changing the active
+layer. An omitted color uses the renderer default draw color, and an empty array
+does nothing (no active layer change, no draw). The supplied layer stays active
+afterwards, exactly like **putPixel**.
+
+**putPixels** batches the *write burst*, not per-frame rendering: it draws once
+after the whole array is written. It removes the O(N²) cost of calling
+**putPixel** in a loop while composing a scene, not the per-frame cost of
+animating it.
+
+Compare both paths in `demos/batch-write-smoke.html` (serve the repository root
+and open the page).
 
 It's also possible to draw using the position in pixel relative to
 the screen, for example detecting the click and draw pixels
@@ -232,6 +266,69 @@ Numeric options are clamped to their ranges; `NaN`, wrong types and invalid pres
 
 `u_time` follows active playback: it starts at zero, advances only while running, pauses without jumping and returns to zero on `reset()`.
 
+### 🧬 Particle Procedures
+Particle procedures are **render-only** transformations applied to a layer while
+drawing. They do not mutate the source particles: physics keeps operating on the
+original positions, colors and visibility, and clearing the chain restores the
+original output immediately.
+
+Use **setLayerProcedures** to replace the chain of a layer. A chain can contain
+up to four stages, evaluated in declaration order. It returns `true` on success
+and `false` for a missing layer or invalid options, keeping the previous chain
+active. Pass an empty array to remove all procedures from the layer.
+
+```typescript
+paxelRenderer.setLayerProcedures("main", [
+  {
+    name: "ordered-dither",
+    options: { palette: ["#111827", "#ffcc00"], strength: 0.8 },
+  },
+  { name: "oscillate", options: { amplitudeY: 2, cyclesPerLoop: 2 } },
+  { name: "visibility-pulse", options: { dutyCycle: 0.75 } },
+]);
+
+// back to the original rendering
+paxelRenderer.setLayerProcedures("main", []);
+```
+
+Stage options are optional and merge with their defaults. `translate`,
+`oscillate` and `noise-displace` update the derived grid coordinate as well as
+the position, so later stages such as `ordered-dither` or spatial phase offsets
+see the transformed cell.
+
+| Procedure | Options (default, range) |
+|---|---|
+| `translate` | `x` (`0`, -128–128 integer cells), `y` (`0`, -128–128 integer cells) |
+| `ordered-dither` | `palette` (`["#000000", "#ffffff"]`, 2–16 hex or rgb(a) colors), `matrix` (`"bayer4"` only), `strength` (`0.5`, 0–1), `contrast` (`0`, -1–1), `brightness` (`0`, -1–1), `alphaThreshold` (`0.5`, 0–1) |
+| `oscillate` | `amplitudeX` / `amplitudeY` (`0`, 0–16 cells), `spatialPhaseX` / `spatialPhaseY` (`0`, -8–8), `cyclesPerLoop` (`2`, 1, 2 or 4), `phase` (`0`, 0–1), `snapToGrid` (`true`) |
+| `noise-displace` | `amplitude` (`0`, 0–16 cells), `updatesPerLoop` (`16`, 8, 16 or 32), `seed` (`0`, 0–4294967295 integer), `phase` (`0`, 0–1), `snapToGrid` (`true`) |
+| `visibility-pulse` | `cyclesPerLoop` (`2`, 1, 2 or 4), `dutyCycle` (`0.5`, 0.05–0.95), `phase` (`0`, 0–1) |
+
+Numeric options are clamped to their ranges; `NaN`, wrong types, invalid
+palettes and unsupported choices are rejected. Procedure time follows the active
+playback and the loop configured with **setLoopDuration** (or
+`simulation.loop.loopAfterMs` at construction): `reset()` returns the loop phase
+to zero, and changing the loop duration keeps both physics loops and procedural
+phase aligned.
+
+#### Deterministic manual frames
+
+Stop playback and use **renderFrame** to advance an exact number of fixed-step
+frames without `requestAnimationFrame`. A backward index rewinds and replays
+deterministically, including physics and mod companions. The method returns
+`false` while playback is running or when the index is not a non-negative
+integer.
+
+```typescript
+paxelRenderer.stop();
+paxelRenderer.renderFrame(0);   // first frame
+paxelRenderer.renderFrame(12);  // advance to fixed-step frame 12
+paxelRenderer.renderFrame(3);   // rewind and replay to frame 3
+```
+
+Open `demos/procedure-smoke.html` to compare the built-in procedures, manual
+frames and mods against the built renderer.
+
 ### 👾 Physics
 One of the coolest things you can do is to make static objects
 start moving, like a magician, or nowadays like animators.
@@ -273,13 +370,14 @@ a **restart** for all the pixels involved, that will return to the **original po
 like in an animation cycle.
 
 ```typescript
-// target FPS (15 by default); setFPS above the default 60 cap is rejected with a warning
+// target FPS (15 by default); non-positive or non-finite values and values
+// above the default 60 cap are rejected with a warning
 let fps = 15;
 paxelRenderer.setFPS(fps);
 
-// define the loop time in seconds
+// define the loop time in seconds; returns false and warns on invalid values
 let seconds = 2;
-paxelRenderer.setLoopDuration(seconds);
+const accepted = paxelRenderer.setLoopDuration(seconds);
 
 const loopedLayer = "looped-layer"
 paxelRenderer.applyLoop(loopedLayer);

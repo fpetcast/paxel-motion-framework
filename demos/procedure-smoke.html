@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paxel Motion — Procedure smoke</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #0d0f13; color: #e6e9ef; font: 14px/1.45 ui-monospace, monospace; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { color: #9aa3b2; max-width: 760px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    button, select { background: #232936; color: #e6e9ef; border: 1px solid #2a2f3a; border-radius: 5px; padding: 7px 10px; font: inherit; }
+    canvas { display: block; width: 480px; height: 480px; background: #05070a; image-rendering: pixelated; }
+    pre { color: #ffcc00; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <h1>Particle Procedure smoke page</h1>
+  <p>
+    Serve the repository root over HTTP and open <code>demos/procedure-smoke.html</code>.
+    This page renders against <code>../build/index.js</code> and exercises derived
+    Layers, deterministic manual frames and Mods over procedural output.
+  </p>
+  <div class="bar">
+    <button data-procedure="none">No procedure</button>
+    <button data-procedure="dither">ordered-dither</button>
+    <button data-procedure="oscillate">oscillate</button>
+    <button data-procedure="noise">noise-displace</button>
+    <button data-procedure="pulse">visibility-pulse</button>
+    <button id="frame">Render frame 3</button>
+    <select id="mod">
+      <option value="plain">plain</option>
+      <option value="palette">palette</option>
+      <option value="crt">crt</option>
+      <option value="lcd">lcd</option>
+      <option value="phosphor">phosphor</option>
+    </select>
+  </div>
+  <canvas id="stage"></canvas>
+  <pre id="status">ready</pre>
+  <script type="module">
+    import { PaxelRenderer } from '../build/index.js';
+
+    const canvas = document.querySelector('#stage');
+    const status = document.querySelector('#status');
+    const renderer = new PaxelRenderer(canvas, {
+      init: true,
+      canExport: true,
+      defaultLayer: 'main',
+      canvas: { width: 480, height: 480 },
+      grid: { rows: 16, columns: 16 },
+      simulation: { targetFPS: 15 },
+    });
+
+    const cells = [];
+    for (let row = 2; row < 14; row += 1) {
+      for (let column = 2; column < 14; column += 1) {
+        if ((row + column) % 2 === 0) {
+          cells.push({ row, column, color: '#ffcc00' });
+        }
+      }
+    }
+    renderer.putPixels(cells, 'main');
+    renderer.setLoopDuration(2);
+
+    const chains = {
+      none: [],
+      dither: [{
+        name: 'ordered-dither',
+        options: { palette: ['#111827', '#ffcc00'], matrix: 'bayer4', strength: 0.8 },
+      }],
+      oscillate: [{
+        name: 'oscillate',
+        options: { amplitudeY: 2, cyclesPerLoop: 2, snapToGrid: true },
+      }],
+      noise: [{
+        name: 'noise-displace',
+        options: { amplitude: 1, updatesPerLoop: 16, seed: 42, snapToGrid: true },
+      }],
+      pulse: [{
+        name: 'visibility-pulse',
+        options: { cyclesPerLoop: 2, dutyCycle: 0.5 },
+      }],
+    };
+
+    function apply(name, label) {
+      const ok = renderer.setLayerProcedures('main', chains[name]);
+      status.textContent = ok ? `active: ${label}` : `rejected: ${label}`;
+    }
+
+    document.querySelectorAll('[data-procedure]').forEach((button) => {
+      button.addEventListener('click', () => apply(button.dataset.procedure, button.textContent));
+    });
+    document.querySelector('#frame').addEventListener('click', () => {
+      renderer.stop();
+      const ok = renderer.renderFrame(3);
+      status.textContent = ok ? 'manual frame 3 rendered (stopped)' : 'manual frame rejected while running';
+    });
+    document.querySelector('#mod').addEventListener('change', (event) => {
+      const ok = renderer.setMod(event.target.value);
+      status.textContent = ok ? `mod: ${event.target.value}` : 'mod rejected';
+    });
+
+    apply('dither', 'ordered-dither');
+    renderer.start();
+  </script>
+</body>
+</html>

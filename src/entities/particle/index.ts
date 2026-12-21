@@ -57,9 +57,10 @@ class PaxelParticle {
       height: number;
       color?: string;
       brightness?: number;
+      id?: string;
     }
   ) {
-    this._id = this.getUuid();
+    this._id = data.id ?? this.getUuid();
     this._position = data.position;
     this._originalPosition = data.position;
     this.width = data.width;

@@ -152,7 +152,7 @@ var PaxelParticle = class {
 			x: 0,
 			y: 0
 		};
-		this._id = this.getUuid();
+		this._id = data.id ?? this.getUuid();
 		this._position = data.position;
 		this._originalPosition = data.position;
 		this.width = data.width;
@@ -208,7 +208,7 @@ var PaxelParticle = class {
 // src/controllers/grid-controller.ts
 var GridController = class {
 	get motionParticles() {
-		return this.drawLayer.particles;
+		return this.drawLayer?.particles ?? [];
 	}
 	get gridData() {
 		return {
@@ -227,6 +227,7 @@ var GridController = class {
 		columns: 32,
 		cellSize: 20
 	}) {
+		this.drawLayer = null;
 		this.setGridOptions(gridOptions);
 	}
 	setGridOptions(gridOptions) {
@@ -237,7 +238,14 @@ var GridController = class {
 	setLayer(layer) {
 		this.drawLayer = layer;
 	}
+	clearLayer() {
+		this.drawLayer = null;
+	}
 	getLayer() {
+		return this.drawLayer;
+	}
+	requireLayer() {
+		if (!this.drawLayer) throw new Error("No active layer");
 		return this.drawLayer;
 	}
 	setCellAtPosition(clientX, clinetY, color) {
@@ -245,6 +253,7 @@ var GridController = class {
 		this.setCellInGrid(row, column, color);
 	}
 	setCellInGrid(row, column, color) {
+		this.requireLayer();
 		if (this.getCellIndex(row, column) < 0) {
 			this.addCell({
 				row,
@@ -260,22 +269,24 @@ var GridController = class {
 		this.removeCell(row, column);
 	}
 	removeCell(row, column) {
+		const layer = this.requireLayer();
 		const cellIndex = this.getCellIndex(row, column);
-		const lastIndex = this.drawLayer.particles.length - 1;
+		const lastIndex = layer.particles.length - 1;
 		const deleteIndex = cellIndex;
 		if (deleteIndex > -1) {
-			this.drawLayer.lookup.delete(this.posKey(row, column));
+			layer.lookup.delete(this.posKey(row, column));
 			if (cellIndex !== lastIndex) {
-				const lastCell = this.drawLayer.particles[lastIndex];
-				this.drawLayer.particles[deleteIndex] = lastCell;
-				this.drawLayer.lookup.set(this.posKey(Math.floor(lastCell.position.y / this.cellSize), Math.floor(lastCell.position.x / this.cellSize)), deleteIndex);
+				const lastCell = layer.particles[lastIndex];
+				layer.particles[deleteIndex] = lastCell;
+				layer.lookup.set(this.posKey(Math.floor(lastCell.position.y / this.cellSize), Math.floor(lastCell.position.x / this.cellSize)), deleteIndex);
 			}
-			this.drawLayer.particles.pop();
+			layer.particles.pop();
 			return true;
 		}
 		return false;
 	}
 	addCell(params) {
+		const layer = this.requireLayer();
 		const x = params.column * this.cellSize;
 		const y = params.row * this.cellSize;
 		const particle = new PaxelParticle({
@@ -287,13 +298,14 @@ var GridController = class {
 			height: this.cellSize,
 			color: params.color
 		});
-		this.drawLayer.particles.push(particle);
-		this.drawLayer.lookup.set(this.posKey(Math.floor(y / this.cellSize), Math.floor(x / this.cellSize)), this.drawLayer.particles.length - 1);
+		layer.particles.push(particle);
+		layer.lookup.set(this.posKey(Math.floor(y / this.cellSize), Math.floor(x / this.cellSize)), layer.particles.length - 1);
 		return particle;
 	}
 	updateCell(row, col, data) {
+		const layer = this.requireLayer();
 		const cellIndex = this.getCellIndex(row, col);
-		const cell = this.drawLayer.particles[cellIndex];
+		const cell = layer.particles[cellIndex];
 		if (!cell) {
 			error("Cannot find cell at pos: row - col ", row, col);
 			return;
@@ -301,6 +313,7 @@ var GridController = class {
 		if (cell.getColor() !== data.color) cell.setColor(data.color);
 	}
 	getCellIndex(row, column) {
+		if (!this.drawLayer) return -1;
 		const positionKey = this.posKey(row, column);
 		return this.drawLayer.lookup.get(positionKey) ?? -1;
 	}
@@ -361,6 +374,7 @@ var LayersController = class {
 			this.layers.splice(dropLayerIndex, 1);
 			this.updateIndexesLookup(dropLayerIndex);
 			this.lookup.delete(name);
+			if (this.active === name) this.active = this.layers[0]?.name ?? "";
 			return dropLayerIndex;
 		} else {
 			error("Cannot find layer: ", name);
@@ -953,8 +967,11 @@ const DEFAULT_LOOP_AFTER_MS = 2e3;
 var LoopSystem = class extends SystemAbstract {
 	constructor(options = {}) {
 		super();
-		this.loopAfter = options.loopAfterMs ?? DEFAULT_LOOP_AFTER_MS;
+		this.loopAfter = this.validDuration(options.loopAfterMs);
 		this.loopTimer = this.loopAfter;
+	}
+	get loopAfterMs() {
+		return this.loopAfter;
 	}
 	update(time) {
 		this.loopTimer -= time;
@@ -975,7 +992,13 @@ var LoopSystem = class extends SystemAbstract {
 		this.loopTimer = this.loopAfter;
 	}
 	setLoopAfter(after) {
-		this.loopAfter = after;
+		if (this.isValidDuration(after)) this.loopAfter = after;
+	}
+	validDuration(value) {
+		return value !== void 0 && this.isValidDuration(value) ? value : DEFAULT_LOOP_AFTER_MS;
+	}
+	isValidDuration(value) {
+		return typeof value === "number" && Number.isFinite(value) && value > 0;
 	}
 	loop(layer) {
 		layer.particles.forEach((particle) => {
@@ -983,6 +1006,578 @@ var LoopSystem = class extends SystemAbstract {
 			particle.setFreeze(false);
 			particle.setVisible(true);
 		});
+	}
+};
+
+// src/procedures/definition.ts
+const PROCEDURE_SPEEDS = [
+	1,
+	2,
+	4
+];
+const PROCEDURE_UPDATES = [
+	8,
+	16,
+	32
+];
+function defineProcedure(definition) {
+	return definition;
+}
+
+// src/procedures/time.ts
+function normalizePhase(value) {
+	return (value % 1 + 1) % 1;
+}
+
+// src/mods/options.ts
+function numberOption(value, fallback, min, max, name) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} must be a finite number`);
+	return Math.min(max, Math.max(min, value));
+}
+function integerOption(value, fallback, min, max, name) {
+	return Math.round(numberOption(value, fallback, min, max, name));
+}
+
+// src/procedures/options.ts
+const COLOR = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const RGB_COLOR$1 = /^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/;
+function optionsRecord(input, name) {
+	if (input === void 0) return {};
+	if (typeof input !== "object" || input === null || Array.isArray(input)) throw new Error(`${name} options must be an object`);
+	return input;
+}
+function booleanOption(value, fallback, name) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "boolean") throw new Error(`${name} must be a boolean`);
+	return value;
+}
+function choiceOption(value, fallback, choices, name) {
+	if (value === void 0) return fallback;
+	if (typeof value !== "number" || !choices.includes(value)) throw new Error(`${name} must be one of ${choices.join(", ")}`);
+	return value;
+}
+function isColor$1(value) {
+	return typeof value === "string" && (COLOR.test(value.trim()) || RGB_COLOR$1.test(value.trim()));
+}
+function normalizeTranslateOptions(input) {
+	const values = optionsRecord(input, "translate");
+	return {
+		x: integerOption(values.x, 0, -128, 128, "translate.x"),
+		y: integerOption(values.y, 0, -128, 128, "translate.y")
+	};
+}
+function normalizeOrderedDitherOptions(input) {
+	const values = optionsRecord(input, "ordered-dither");
+	const rawPalette = values.palette === void 0 ? ["#000000", "#ffffff"] : values.palette;
+	if (!Array.isArray(rawPalette) || rawPalette.length < 2 || rawPalette.length > 16) throw new Error("ordered-dither.palette must contain 2 to 16 colors");
+	const palette = rawPalette.map((color) => {
+		if (!isColor$1(color)) throw new Error(`invalid ordered-dither palette color: ${String(color)}`);
+		return color.trim();
+	});
+	const matrix = values.matrix ?? "bayer4";
+	if (matrix !== "bayer4") throw new Error("ordered-dither.matrix must be bayer4");
+	return {
+		palette,
+		matrix,
+		strength: numberOption(values.strength, .5, 0, 1, "ordered-dither.strength"),
+		contrast: numberOption(values.contrast, 0, -1, 1, "ordered-dither.contrast"),
+		brightness: numberOption(values.brightness, 0, -1, 1, "ordered-dither.brightness"),
+		alphaThreshold: numberOption(values.alphaThreshold, .5, 0, 1, "ordered-dither.alphaThreshold")
+	};
+}
+function normalizeOscillateOptions(input) {
+	const values = optionsRecord(input, "oscillate");
+	return {
+		amplitudeX: numberOption(values.amplitudeX, 0, 0, 16, "oscillate.amplitudeX"),
+		amplitudeY: numberOption(values.amplitudeY, 0, 0, 16, "oscillate.amplitudeY"),
+		spatialPhaseX: numberOption(values.spatialPhaseX, 0, -8, 8, "oscillate.spatialPhaseX"),
+		spatialPhaseY: numberOption(values.spatialPhaseY, 0, -8, 8, "oscillate.spatialPhaseY"),
+		cyclesPerLoop: choiceOption(values.cyclesPerLoop, 2, PROCEDURE_SPEEDS, "oscillate.cyclesPerLoop"),
+		phase: numberOption(values.phase, 0, 0, 1, "oscillate.phase"),
+		snapToGrid: booleanOption(values.snapToGrid, true, "oscillate.snapToGrid")
+	};
+}
+function normalizeNoiseDisplaceOptions(input) {
+	const values = optionsRecord(input, "noise-displace");
+	return {
+		amplitude: numberOption(values.amplitude, 0, 0, 16, "noise-displace.amplitude"),
+		updatesPerLoop: choiceOption(values.updatesPerLoop, 16, PROCEDURE_UPDATES, "noise-displace.updatesPerLoop"),
+		seed: integerOption(values.seed, 0, 0, 0xffffffff, "noise-displace.seed"),
+		phase: numberOption(values.phase, 0, 0, 1, "noise-displace.phase"),
+		snapToGrid: booleanOption(values.snapToGrid, true, "noise-displace.snapToGrid")
+	};
+}
+function normalizeVisibilityPulseOptions(input) {
+	const values = optionsRecord(input, "visibility-pulse");
+	return {
+		cyclesPerLoop: choiceOption(values.cyclesPerLoop, 2, PROCEDURE_SPEEDS, "visibility-pulse.cyclesPerLoop"),
+		dutyCycle: numberOption(values.dutyCycle, .5, .05, .95, "visibility-pulse.dutyCycle"),
+		phase: numberOption(values.phase, 0, 0, 1, "visibility-pulse.phase")
+	};
+}
+
+// src/procedures/builtins.ts
+const BAYER_4 = [
+	0,
+	8,
+	2,
+	10,
+	12,
+	4,
+	14,
+	6,
+	3,
+	11,
+	1,
+	9,
+	15,
+	7,
+	13,
+	5
+];
+function cloneParticle(particle, changes = {}) {
+	return {
+		id: changes.id ?? particle.id,
+		sourceId: changes.sourceId ?? particle.sourceId,
+		row: changes.row ?? particle.row,
+		column: changes.column ?? particle.column,
+		ordinal: changes.ordinal ?? particle.ordinal,
+		position: changes.position ?? particle.position,
+		size: changes.size ?? particle.size,
+		color: changes.color ?? particle.color,
+		brightness: changes.brightness ?? particle.brightness,
+		visible: changes.visible ?? particle.visible
+	};
+}
+function moveParticle(particle, dx, dy, cellSize) {
+	const size = Math.max(1, cellSize);
+	const x = particle.position.x + dx;
+	const y = particle.position.y + dy;
+	return cloneParticle(particle, {
+		position: {
+			x,
+			y
+		},
+		row: Math.floor(y / size),
+		column: Math.floor(x / size)
+	});
+}
+function clamp01(value) {
+	return Math.min(1, Math.max(0, value));
+}
+function parseColor(value) {
+	const color = value.trim();
+	const hex = color.match(/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
+	if (hex) {
+		const raw = hex[1];
+		return [
+			parseInt(raw.slice(0, 2), 16) / 255,
+			parseInt(raw.slice(2, 4), 16) / 255,
+			parseInt(raw.slice(4, 6), 16) / 255,
+			raw.length === 8 ? parseInt(raw.slice(6, 8), 16) / 255 : 1
+		];
+	}
+	const rgb = color.match(/^rgba?\(\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*,\s*([\d.]+%?)\s*(?:,\s*([\d.]+%?)\s*)?\)$/);
+	if (!rgb) return [
+		1,
+		1,
+		1,
+		1
+	];
+	const channel = (raw) => {
+		if (!raw) return 1;
+		if (raw.endsWith("%")) return clamp01(parseFloat(raw) / 100);
+		return clamp01(parseFloat(raw) / 255);
+	};
+	return [
+		channel(rgb[1]),
+		channel(rgb[2]),
+		channel(rgb[3]),
+		channel(rgb[4])
+	];
+}
+function hashString$1(value) {
+	let hash = 0x811c9dc5;
+	for (let index = 0; index < value.length; index += 1) {
+		hash ^= value.charCodeAt(index);
+		hash = Math.imul(hash, 16777619);
+	}
+	return hash >>> 0;
+}
+function mixHash(seed, value, axis) {
+	let hash = seed ^ Math.imul(value + 0x9e3779b9, 0x85ebca6b) ^ Math.imul(axis + 1, 0xc2b2ae35);
+	hash ^= hash >>> 16;
+	hash = Math.imul(hash, 0x7feb352d);
+	hash ^= hash >>> 15;
+	hash = Math.imul(hash, 0x846ca68b);
+	hash ^= hash >>> 16;
+	return hash >>> 0;
+}
+function unitFromHash(hash) {
+	return hash / 4294967296;
+}
+const BUILTIN_DEFINITIONS = [
+	defineProcedure({
+		name: "translate",
+		timeDependent: false,
+		normalizeOptions: normalizeTranslateOptions,
+		evaluate(input, options, context) {
+			const cellSize = context.grid.cellSize;
+			const dx = options.x * cellSize;
+			const dy = options.y * cellSize;
+			if (dx === 0 && dy === 0) return input;
+			return input.map((particle) => moveParticle(particle, dx, dy, cellSize));
+		}
+	}),
+	defineProcedure({
+		name: "ordered-dither",
+		timeDependent: false,
+		normalizeOptions: normalizeOrderedDitherOptions,
+		evaluate(input, options) {
+			const palette = options.palette.map((value) => ({
+				value,
+				rgba: parseColor(value)
+			}));
+			return input.map((particle) => {
+				if (!particle.visible) return cloneParticle(particle);
+				const sourceRgba = parseColor(particle.color);
+				if (sourceRgba[3] <= 0 || sourceRgba[3] < options.alphaThreshold) return cloneParticle(particle, { visible: false });
+				const adjusted = sourceRgba.map((channel, index) => index < 3 ? clamp01((channel - .5) * (1 + options.contrast) + .5 + options.brightness) : channel);
+				const matrixColumn = (particle.column % 4 + 4) % 4;
+				const matrixRow = (particle.row % 4 + 4) % 4;
+				const offset = ((BAYER_4[matrixRow * 4 + matrixColumn] + .5) / 16 - .5) * options.strength;
+				const target = adjusted.map((channel, index) => index < 3 ? clamp01(channel + offset) : channel);
+				let best = palette[0];
+				let bestDistance = Number.POSITIVE_INFINITY;
+				for (const candidate of palette) {
+					const delta0 = target[0] - candidate.rgba[0];
+					const delta1 = target[1] - candidate.rgba[1];
+					const delta2 = target[2] - candidate.rgba[2];
+					const distance = delta0 * delta0 + delta1 * delta1 + delta2 * delta2;
+					if (distance < bestDistance) {
+						bestDistance = distance;
+						best = candidate;
+					}
+				}
+				return cloneParticle(particle, { color: best.value });
+			});
+		}
+	}),
+	defineProcedure({
+		name: "oscillate",
+		timeDependent: true,
+		normalizeOptions: normalizeOscillateOptions,
+		evaluate(input, options, context) {
+			if (options.amplitudeX === 0 && options.amplitudeY === 0) return input;
+			const cellSize = context.grid.cellSize;
+			const phase = normalizePhase(context.time.loopPhase + options.phase);
+			return input.map((particle) => {
+				const angle = 2 * Math.PI * (options.cyclesPerLoop * phase + options.spatialPhaseX * particle.column + options.spatialPhaseY * particle.row);
+				const rawX = options.amplitudeX * Math.sin(angle) * cellSize;
+				const rawY = options.amplitudeY * Math.sin(angle) * cellSize;
+				return moveParticle(particle, options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX, options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY, cellSize);
+			});
+		}
+	}),
+	defineProcedure({
+		name: "noise-displace",
+		timeDependent: true,
+		normalizeOptions: normalizeNoiseDisplaceOptions,
+		evaluate(input, options, context) {
+			if (options.amplitude === 0) return input;
+			const cellSize = context.grid.cellSize;
+			const phase = normalizePhase(context.time.loopPhase + options.phase);
+			const step = Math.min(options.updatesPerLoop - 1, Math.floor(phase * options.updatesPerLoop));
+			return input.map((particle) => {
+				const identity = mixHash(hashString$1(particle.sourceId), particle.ordinal, step);
+				const xNoise = unitFromHash(mixHash(identity, options.seed, 0)) * 2 - 1;
+				const yNoise = unitFromHash(mixHash(identity, options.seed, 1)) * 2 - 1;
+				const rawX = xNoise * options.amplitude * cellSize;
+				const rawY = yNoise * options.amplitude * cellSize;
+				return moveParticle(particle, options.snapToGrid ? Math.round(rawX / cellSize) * cellSize : rawX, options.snapToGrid ? Math.round(rawY / cellSize) * cellSize : rawY, cellSize);
+			});
+		}
+	}),
+	defineProcedure({
+		name: "visibility-pulse",
+		timeDependent: true,
+		normalizeOptions: normalizeVisibilityPulseOptions,
+		evaluate(input, options, context) {
+			const local = normalizePhase((context.time.loopPhase + options.phase) * options.cyclesPerLoop);
+			return input.map((particle) => cloneParticle(particle, { visible: particle.visible && local < options.dutyCycle }));
+		}
+	})
+];
+const BUILTIN_PROCEDURES = BUILTIN_DEFINITIONS;
+
+// src/procedures/registry.ts
+const MAX_CHAIN_LENGTH = 4;
+var ProcedureRegistry = class {
+	constructor(definitions = BUILTIN_PROCEDURES) {
+		this.definitions = /* @__PURE__ */ new Map();
+		definitions.forEach((definition) => {
+			this.definitions.set(definition.name, definition);
+		});
+	}
+	get(name) {
+		return this.definitions.get(name);
+	}
+	normalizeChain(input) {
+		if (!Array.isArray(input)) throw new Error("procedure chain must be an array");
+		if (input.length > 4) throw new Error(`procedure chain cannot exceed ${4} stages`);
+		return input.map((raw, index) => this.normalizeStage(raw, index));
+	}
+	normalizeStage(raw, index) {
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`procedure stage ${index} must be an object`);
+		const entry = raw;
+		const name = entry.name;
+		if (typeof name !== "string") throw new Error(`procedure stage ${index}.name must be a string`);
+		const definition = this.definitions.get(name);
+		if (!definition) throw new Error(`unknown procedure: ${name}`);
+		const options = definition.normalizeOptions(optionsRecord(entry.options, `procedure ${name}`));
+		return {
+			spec: {
+				name: definition.name,
+				options
+			},
+			definition,
+			options
+		};
+	}
+};
+
+// src/procedures/runtime.ts
+const DEFAULT_LOOP_SECONDS = 2;
+function hashString(hash, value) {
+	let next = hash;
+	for (let index = 0; index < value.length; index += 1) {
+		next ^= value.charCodeAt(index);
+		next = Math.imul(next, 16777619);
+	}
+	return next >>> 0;
+}
+function mixNumber(hash, value) {
+	const quantized = Math.round(value * 1e5);
+	let next = hash ^ Math.imul(quantized, 0x9e3779b1);
+	next ^= next >>> 16;
+	next = Math.imul(next, 0x7feb352d);
+	next ^= next >>> 15;
+	return next >>> 0;
+}
+function signatureOf(particles) {
+	let first = 0x811c9dc5;
+	let second = 0x9e3779b9;
+	first = mixNumber(first, particles.length);
+	second = mixNumber(second, particles.length);
+	for (const particle of particles) {
+		first = hashString(first, particle.id);
+		second = hashString(second, particle.sourceId);
+		first = mixNumber(first, particle.row);
+		second = mixNumber(second, particle.column);
+		first = mixNumber(first, particle.ordinal);
+		second = mixNumber(second, particle.position.x);
+		first = mixNumber(first, particle.position.y);
+		second = mixNumber(second, particle.size.x);
+		first = mixNumber(first, particle.size.y);
+		second = hashString(second, particle.color);
+		first = mixNumber(first, particle.brightness);
+		second = mixNumber(second, particle.visible ? 1 : 0);
+	}
+	return `${particles.length}:${first}:${second}`;
+}
+function toProcedureParticles(particles, cellSize) {
+	const size = Math.max(1, cellSize);
+	return particles.map((particle, ordinal) => ({
+		id: particle.id,
+		sourceId: particle.id,
+		row: Math.floor(particle.position.y / size),
+		column: Math.floor(particle.position.x / size),
+		ordinal,
+		position: {
+			x: particle.position.x,
+			y: particle.position.y
+		},
+		size: {
+			x: particle.size.x,
+			y: particle.size.y
+		},
+		color: particle.getColor(),
+		brightness: particle.brightness,
+		visible: particle.visible
+	}));
+}
+function toDerivedParticles(particles) {
+	return particles.map((particle) => {
+		const derived = new PaxelParticle({
+			id: particle.id,
+			position: {
+				x: particle.position.x,
+				y: particle.position.y
+			},
+			width: particle.size.x,
+			height: particle.size.y,
+			color: particle.color,
+			brightness: particle.brightness
+		});
+		if (!particle.visible) derived.setVisible(false);
+		return derived;
+	});
+}
+var ParticleProcedureRuntime = class {
+	constructor(source, grid, initialLoopDurationSeconds = DEFAULT_LOOP_SECONDS) {
+		this.source = source;
+		this.grid = grid;
+		this.registry = new ProcedureRegistry();
+		this.states = /* @__PURE__ */ new Map();
+		this.proxies = /* @__PURE__ */ new Map();
+		this.orderedProxies = [];
+		const loopDurationSeconds = Number.isFinite(initialLoopDurationSeconds) && initialLoopDurationSeconds > 0 ? initialLoopDurationSeconds : DEFAULT_LOOP_SECONDS;
+		this.time = {
+			timeSeconds: 0,
+			frameIndex: 0,
+			loopDurationSeconds,
+			loopTimeSeconds: 0,
+			loopPhase: 0
+		};
+	}
+	hasChains() {
+		return this.states.size > 0;
+	}
+	setGrid(grid) {
+		this.grid = { ...grid };
+		this.clearCaches();
+	}
+	setLoopDuration(seconds) {
+		const loopDurationSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_LOOP_SECONDS;
+		this.time = {
+			...this.time,
+			loopDurationSeconds,
+			loopTimeSeconds: this.loopTime(this.time.timeSeconds, loopDurationSeconds),
+			loopPhase: normalizePhase(this.time.timeSeconds / loopDurationSeconds)
+		};
+		this.clearCaches();
+	}
+	setTime(timeSeconds, frameIndex) {
+		const loopDurationSeconds = this.time.loopDurationSeconds;
+		const loopTimeSeconds = this.loopTime(timeSeconds, loopDurationSeconds);
+		this.time = {
+			timeSeconds,
+			frameIndex,
+			loopDurationSeconds,
+			loopTimeSeconds,
+			loopPhase: normalizePhase(loopTimeSeconds / loopDurationSeconds)
+		};
+	}
+	setLayerProcedures(layerName, specs) {
+		try {
+			const chain = this.registry.normalizeChain(specs);
+			if (chain.length === 0) {
+				this.states.delete(layerName);
+				return true;
+			}
+			this.states.set(layerName, {
+				chain,
+				caches: chain.map(() => void 0)
+			});
+			return true;
+		} catch (cause) {
+			error("Cannot apply procedures:", layerName, cause instanceof Error ? cause.message : cause);
+			return false;
+		}
+	}
+	forgetLayer(layerName) {
+		this.states.delete(layerName);
+		this.proxies.forEach((_proxy, source) => {
+			if (source.name === layerName) this.proxies.delete(source);
+		});
+	}
+	reset() {
+		this.clearCaches();
+		this.setTime(0, 0);
+	}
+	sync() {
+		this.updateProxies();
+	}
+	getLayersView() {
+		return {
+			getAll: () => this.orderedProxies,
+			getParticles: (filterOptions) => this.collectVisibleParticles(filterOptions)
+		};
+	}
+	getRenderParticles() {
+		this.updateProxies();
+		return this.collectVisibleParticles();
+	}
+	clearCaches() {
+		this.states.forEach((state) => {
+			state.caches.fill(void 0);
+		});
+	}
+	loopTime(timeSeconds, loopDurationSeconds) {
+		return (timeSeconds % loopDurationSeconds + loopDurationSeconds) % loopDurationSeconds;
+	}
+	updateProxies() {
+		const seen = /* @__PURE__ */ new Set();
+		const ordered = [];
+		this.source.getAll().forEach((layer) => {
+			seen.add(layer);
+			let proxy = this.proxies.get(layer);
+			if (!proxy) {
+				proxy = new Layer({
+					name: layer.name,
+					particles: [],
+					visible: layer.visible
+				});
+				this.proxies.set(layer, proxy);
+			}
+			proxy._id = layer._id;
+			proxy.name = layer.name;
+			proxy.visible = layer.visible;
+			const state = this.states.get(layer.name);
+			if (!state) proxy.particles = layer.particles;
+			else if (!layer.visible) proxy.particles = [];
+			else proxy.particles = this.evaluateLayer(layer, state);
+			ordered.push(proxy);
+		});
+		this.proxies.forEach((_proxy, source) => {
+			if (!seen.has(source)) this.proxies.delete(source);
+		});
+		this.orderedProxies = ordered;
+	}
+	evaluateLayer(layer, state) {
+		const context = {
+			grid: this.grid,
+			time: this.time
+		};
+		let input = toProcedureParticles(layer.particles, this.grid.cellSize);
+		state.chain.forEach((stage, index) => {
+			const timeKey = stage.definition.timeDependent ? `|${this.time.frameIndex}|${this.time.timeSeconds}` : "";
+			const key = `${signatureOf(input)}${timeKey}`;
+			const cached = state.caches[index];
+			if (cached?.key === key) {
+				input = cached.output;
+				return;
+			}
+			const output = stage.definition.evaluate(input, stage.options, context);
+			state.caches[index] = {
+				key,
+				output
+			};
+			input = output;
+		});
+		return toDerivedParticles(input);
+	}
+	collectVisibleParticles(filter) {
+		const result = [];
+		for (const layer of this.orderedProxies) {
+			if (!layer.visible) continue;
+			const included = filter?.includeLayers ? filter.includeLayers.includes(layer.name) : true;
+			const excluded = filter?.excludeLayers?.includes(layer.name) ?? false;
+			if (!included || excluded) continue;
+			for (const particle of layer.particles) if (particle.visible) result.push(particle);
+		}
+		return result;
 	}
 };
 
@@ -1006,6 +1601,7 @@ var Simulation = class {
 	}
 	/** Render-only particles produced by the active mod companion. */
 	get modRenderParticles() {
+		if (this.modCompanion) this.procedureRuntime.sync();
 		return this.modCompanion?.getRenderParticles() ?? [];
 	}
 	get frameDuration() {
@@ -1019,17 +1615,69 @@ var Simulation = class {
 		this.loopFrameId = null;
 		this.running = false;
 		this.modCompanion = null;
-		this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
-		this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+		this.stepCount = 0;
+		this.manualFrameSet = false;
+		this.manualFrame = 0;
+		this.targetFPS = this.validFPS(config.targetFPS, DEFAULT_TARGET_FPS);
+		this.maxFPS = this.validFPS(config.maxFPS, DEFAULT_MAX_FPS);
 		this.loopSystem = new LoopSystem(config.loop);
 		this.forceSystem = new ForceSystem(config.force);
 		this.collisionSystem = new CollisionSystem(config.collision);
+		const grid = context.grid ?? {
+			rows: 32,
+			columns: 32,
+			cellSize: Math.max(1, Math.floor(context.canvas.width / 32))
+		};
+		this.procedureRuntime = new ParticleProcedureRuntime(context.layers, grid, this.loopSystem.loopAfterMs / 1e3);
+	}
+	setGridOptions(grid) {
+		this.procedureRuntime.setGrid(grid);
+	}
+	setLoopDuration(seconds) {
+		const loopMs = seconds * 1e3;
+		if (typeof seconds !== "number" || !Number.isFinite(seconds) || !Number.isFinite(loopMs) || seconds <= 0) {
+			warn("Loop duration must be a finite positive number");
+			return false;
+		}
+		this.loopSystem.setLoopAfter(loopMs);
+		this.procedureRuntime.setLoopDuration(seconds);
+		return true;
+	}
+	setLayerProcedures(layer, chain) {
+		return this.procedureRuntime.setLayerProcedures(layer.name, chain);
+	}
+	getRenderParticles() {
+		if (!this.procedureRuntime.hasChains()) return this.context.layers.getParticles();
+		return this.procedureRuntime.getRenderParticles();
+	}
+	renderFrame(frameIndex) {
+		if (this.running || !Number.isInteger(frameIndex) || frameIndex < 0) return false;
+		if (!this.manualFrameSet || frameIndex < this.manualFrame) {
+			this.resetState(false);
+			this.manualFrameSet = true;
+			this.manualFrame = 0;
+		}
+		if (frameIndex === 0) {
+			this.procedureRuntime.setTime(0, 0);
+			if (this.procedureRuntime.hasChains()) this.procedureRuntime.sync();
+			this.context.onFrame();
+			return true;
+		}
+		while (this.manualFrame < frameIndex) {
+			this.elapsedMs += this.frameDuration;
+			this.stepCount += 1;
+			this.manualFrame += 1;
+			this.step(this.frameDuration);
+		}
+		this.context.onFrame();
+		return true;
 	}
 	start() {
 		if (this.running) return;
 		this.running = true;
 		this.lastTime = performance.now();
 		this.accumulator = 0;
+		this.manualFrameSet = false;
 		this.loop();
 	}
 	stop() {
@@ -1045,6 +1693,9 @@ var Simulation = class {
 	* becomes visible and unfrozen, regardless of current visibility.
 	*/
 	reset() {
+		this.resetState(true);
+	}
+	resetState(notify) {
 		this.loopSystem.resetTimer();
 		this.context.layers.getAll().forEach((layer) => {
 			layer.particles.forEach((particle) => {
@@ -1056,21 +1707,36 @@ var Simulation = class {
 		});
 		this.accumulator = 0;
 		this.elapsedMs = 0;
+		this.stepCount = 0;
+		this.manualFrameSet = false;
+		this.manualFrame = 0;
+		this.procedureRuntime.reset();
 		this.modCompanion?.reset(this.context.layers);
-		this.context.onFrame();
+		if (notify) this.context.onFrame();
 	}
 	setFPS(fps) {
+		if (!this.isValidFPS(fps)) {
+			warn("FPS must be a finite positive number");
+			return;
+		}
 		if (fps > this.maxFPS) {
 			warn("The max fps limit is set to", this.maxFPS);
 			return;
 		}
 		this.targetFPS = fps;
 	}
+	validFPS(value, fallback) {
+		return value !== void 0 && this.isValidFPS(value) ? value : fallback;
+	}
+	isValidFPS(value) {
+		return typeof value === "number" && Number.isFinite(value) && value > 0;
+	}
 	/** Drops a layer from every system, so a removed layer is no longer simulated. */
 	forgetLayer(layer) {
 		this.loopSystem.unregister(layer);
 		this.forceSystem.unregister(layer);
 		this.collisionSystem.unregister(layer);
+		this.procedureRuntime.forgetLayer(layer.name);
 		this.modCompanion?.forgetLayer(layer);
 	}
 	/** Installs the active mod companion, deactivating the previous one. */
@@ -1087,9 +1753,10 @@ var Simulation = class {
 		const currentTime = now ?? performance.now();
 		const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
 		this.lastTime = currentTime;
-		this.elapsedMs += dt;
 		this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
 		while (this.accumulator >= this.frameDuration) {
+			this.elapsedMs += this.frameDuration;
+			this.stepCount += 1;
 			this.step(this.frameDuration);
 			this.accumulator -= this.frameDuration;
 		}
@@ -1098,6 +1765,7 @@ var Simulation = class {
 	}
 	/** One fixed tick: exactly one frame duration of simulated time. */
 	step(dt) {
+		this.procedureRuntime.setTime(this.elapsedMs / 1e3, this.stepCount);
 		this.loopSystem.update(dt);
 		const layers = this.context.layers.getAll();
 		for (const layer of layers) {
@@ -1131,7 +1799,13 @@ var Simulation = class {
 			}
 		}
 		this.loopSystem.checkLoop();
-		this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+		if (this.procedureRuntime.hasChains()) {
+			this.procedureRuntime.sync();
+			this.modCompanion?.update(this.frameDuration / 1e3, this.procedureRuntime.getLayersView());
+		} else {
+			if (this.modCompanion) this.procedureRuntime.sync();
+			this.modCompanion?.update(this.frameDuration / 1e3, this.context.layers);
+		}
 	}
 };
 
@@ -1185,16 +1859,6 @@ const PALETTES = {
 	cga: CGA,
 	mono: MONO
 };
-
-// src/mods/options.ts
-function numberOption(value, fallback, min, max, name) {
-	if (value === void 0) return fallback;
-	if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${name} must be a finite number`);
-	return Math.min(max, Math.max(min, value));
-}
-function integerOption(value, fallback, min, max, name) {
-	return Math.round(numberOption(value, fallback, min, max, name));
-}
 
 // src/mods/palette/options.ts
 const PRESETS = [
@@ -1510,9 +2174,9 @@ var PhosphorCompanion = class {
 	}
 	forgetLayer(layer) {
 		this.previous.forEach((history, id) => {
-			if (history.layer === layer) this.previous.delete(id);
+			if (history.layer === layer || history.layer._id === layer._id) this.previous.delete(id);
 		});
-		this.afterimages = this.afterimages.filter((afterimage) => afterimage.layer !== layer);
+		this.afterimages = this.afterimages.filter((afterimage) => afterimage.layer !== layer && afterimage.layer._id !== layer._id);
 	}
 	getRenderParticles() {
 		return this.afterimages.filter((afterimage) => afterimage.layer.visible && afterimage.particle.visible).map((afterimage) => afterimage.particle);
@@ -1717,7 +2381,8 @@ var PaxelRenderer = class {
 		this.simulation = new Simulation({
 			layers: this.layersController,
 			canvas: this.canvas,
-			onFrame: () => this.draw()
+			onFrame: () => this.draw(),
+			grid: this.getGridOptions()
 		}, this.config.simulation);
 		if (this.config.init) this.init();
 	}
@@ -1735,6 +2400,7 @@ var PaxelRenderer = class {
 				return;
 			}
 			const gridOptions = this.getGridOptions();
+			this.simulation.setGridOptions(gridOptions);
 			this.gridController = new GridController(gridOptions);
 			const firstLayer = this.layersController.getByIndex(0);
 			if (firstLayer) this.gridController.setLayer(firstLayer);
@@ -1745,6 +2411,7 @@ var PaxelRenderer = class {
 	}
 	resize() {
 		this.graphicsApi.resize();
+		this.simulation.setGridOptions(this.getGridOptions());
 		if (this.inited) this.draw();
 	}
 	setBackgroundColor(color) {
@@ -1766,10 +2433,12 @@ var PaxelRenderer = class {
 		if (config.canvas !== void 0) {
 			this.config.canvas = config.canvas;
 			this.setCanvas();
+			this.simulation.setGridOptions(this.getGridOptions());
 		}
 		if (config.grid !== void 0) {
 			this.config.grid = config.grid;
 			const gridOptions = this.getGridOptions();
+			this.simulation.setGridOptions(gridOptions);
 			this.gridController.setGridOptions(gridOptions);
 			this.layersController.resizeParticles(gridOptions.cellSize, gridOptions.cellSize);
 			this.draw();
@@ -1779,25 +2448,57 @@ var PaxelRenderer = class {
 			this.graphicsApi.canExport = config.canExport;
 		}
 	}
+	requireActiveLayer() {
+		if (!this.gridController) throw new TypeError("Grid is not initialized");
+		if (!this.gridController.getLayer()) throw new Error("No active layer");
+	}
 	drawAt(x, y, color, targetLayer) {
 		if (targetLayer) this.setActiveLayer(targetLayer);
+		this.requireActiveLayer();
 		const drawColor = color ?? this.defaultDrawColor;
 		this.gridController.setCellAtPosition(x, y, drawColor);
 		this.draw();
 	}
 	removeAt(x, y, targetLayer) {
 		if (targetLayer) this.setActiveLayer(targetLayer);
+		this.requireActiveLayer();
 		this.gridController.removeCellAtPosition(x, y);
 		this.draw();
 	}
 	putPixel(row, column, color, targetLayer) {
 		if (targetLayer) this.setActiveLayer(targetLayer);
+		this.requireActiveLayer();
 		const drawColor = color ?? this.defaultDrawColor;
 		this.gridController.setCellInGrid(row, column, drawColor);
 		this.draw();
 	}
+	/**
+	* Writes several grid positions to one Layer and redraws once.
+	*
+	* Positions are applied in order, so a repeated integer coordinate keeps its
+	* last color and does not duplicate the particle. An omitted color falls back
+	* to the default draw color. An empty array does nothing: no active Layer
+	* change and no draw.
+	*
+	* This batches write bursts, not per-frame rendering: the single redraw
+	* happens after the whole array is written.
+	*/
+	putPixels(pixels, targetLayer) {
+		if (pixels.length === 0) return;
+		pixels.forEach((pixel, index) => {
+			if (!pixel || !Number.isInteger(pixel.row) || !Number.isInteger(pixel.column)) throw new TypeError(`Pixel write ${index} must have integer row and column`);
+		});
+		if (targetLayer) this.setActiveLayer(targetLayer);
+		this.requireActiveLayer();
+		for (const pixel of pixels) {
+			const drawColor = pixel.color ?? this.defaultDrawColor;
+			this.gridController.setCellInGrid(pixel.row, pixel.column, drawColor);
+		}
+		this.draw();
+	}
 	removePixel(row, column, targetLayer) {
 		if (targetLayer) this.setActiveLayer(targetLayer);
+		this.requireActiveLayer();
 		this.gridController.removeCell(row, column);
 		this.draw();
 	}
@@ -1834,8 +2535,7 @@ var PaxelRenderer = class {
 	* @param loopTime seconds before loop
 	*/
 	setLoopDuration(loopTime) {
-		const loopMs = loopTime * 1e3;
-		this.simulation.loopSystem.setLoopAfter(loopMs);
+		return this.simulation.setLoopDuration(loopTime);
 	}
 	applyLoop(layerName, apply = true) {
 		const layer = this.layersController.getByName(layerName);
@@ -1867,7 +2567,7 @@ var PaxelRenderer = class {
 			return;
 		}
 		const layer = this.layersController.create(name);
-		if (this.gridController?.getLayer() === void 0) this.gridController?.setLayer(this.layersController.getByIndex(0));
+		if (this.gridController && !this.gridController.getLayer()) this.gridController.setLayer(this.layersController.getByIndex(0));
 		const { force, loop, collision } = addLayerConfig;
 		if (force !== void 0) this.simulation.forceSystem.apply(layer, force);
 		if (loop !== void 0) this.simulation.loopSystem.apply(layer, loop);
@@ -1882,12 +2582,13 @@ var PaxelRenderer = class {
 		if (this.gridController && this.gridController.getLayer() === layer) {
 			const nextLayer = this.layersController.getByIndex(0);
 			if (nextLayer) this.gridController.setLayer(nextLayer);
+			else this.gridController.clearLayer();
 		}
 		this.draw();
 		return removed;
 	}
 	getActiveLayer() {
-		return this.gridController.getLayer().name;
+		return (this.gridController?.getLayer())?.name ?? "";
 	}
 	setActiveLayer(name) {
 		const layer = this.layersController.getByName(name);
@@ -1906,6 +2607,7 @@ var PaxelRenderer = class {
 	}
 	changeLayerOrder(name, index) {
 		this.layersController.changeOrder(name, index);
+		this.draw();
 	}
 	clearLayer(name) {
 		this.layersController.clear(name);
@@ -1934,6 +2636,28 @@ var PaxelRenderer = class {
 		this.draw();
 		return true;
 	}
+	/**
+	* Replaces the render-only procedure chain for one layer.
+	* Returns false for a missing layer or invalid options without changing the
+	* previous chain. An empty array removes every procedure from the layer.
+	*/
+	setLayerProcedures(layerName, chain) {
+		const layer = this.layersController.getByName(layerName);
+		if (!layer) {
+			error("Cannot apply procedures to missing layer:", layerName);
+			return false;
+		}
+		if (!this.simulation.setLayerProcedures(layer, chain)) return false;
+		this.draw();
+		return true;
+	}
+	/**
+	* Renders an exact fixed-step frame while playback is stopped. A backward
+	* index rewinds and replays; invalid indices or running playback return false.
+	*/
+	renderFrame(frameIndex) {
+		return this.simulation.renderFrame(frameIndex);
+	}
 	start() {
 		this.simulation.start();
 	}
@@ -1945,7 +2669,7 @@ var PaxelRenderer = class {
 	}
 	draw() {
 		if (!this.graphicsApi) return;
-		this.graphicsApi.draw(this.getGridOptions(), [...this.simulation.modRenderParticles, ...this.layersController.getParticles()], this.simulation.playbackTimeSeconds, this.modSelection.active);
+		this.graphicsApi.draw(this.getGridOptions(), [...this.simulation.modRenderParticles, ...this.simulation.getRenderParticles()], this.simulation.playbackTimeSeconds, this.modSelection.active);
 	}
 	getCellSize() {
 		return Math.floor(this.canvas.width / this.config.grid.columns);

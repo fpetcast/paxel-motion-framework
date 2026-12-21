@@ -8,10 +8,10 @@ class GridController {
   private height: number;
   private cellSize: number;
 
-  private drawLayer: ILayerInstance;
+  private drawLayer: ILayerInstance | null = null;
 
   public get motionParticles() {
-    return this.drawLayer.particles;
+    return this.drawLayer?.particles ?? [];
   }
 
   public get gridData() {
@@ -45,11 +45,23 @@ class GridController {
     this.cellSize = gridOptions.cellSize;
   }
 
-  setLayer(layer: Layer) {
+  setLayer(layer: Layer | null) {
     this.drawLayer = layer;
   }
 
+  clearLayer() {
+    this.drawLayer = null;
+  }
+
   getLayer() {
+    return this.drawLayer;
+  }
+
+  private requireLayer(): ILayerInstance {
+    if (!this.drawLayer) {
+      throw new Error("No active layer");
+    }
+
     return this.drawLayer;
   }
 
@@ -67,6 +79,7 @@ class GridController {
     column: number,
     color: string,
   ) {
+    this.requireLayer();
     const cellIndex = this.getCellIndex(row, column);
 
     if (cellIndex < 0) {
@@ -90,21 +103,22 @@ class GridController {
   }
 
   removeCell(row: number, column: number) {
+    const layer = this.requireLayer();
     const cellIndex = this.getCellIndex(row, column);
-    const lastIndex = this.drawLayer.particles.length - 1;
+    const lastIndex = layer.particles.length - 1;
     const deleteIndex = cellIndex;
 
     if (deleteIndex > -1) {
-      this.drawLayer.lookup.delete(this.posKey(row, column));
+      layer.lookup.delete(this.posKey(row, column));
 
       // delete-swap for performances: last cell in the delete index, deleted cell pop from last index
       if (cellIndex !== lastIndex) {
-        const lastCell = this.drawLayer.particles[lastIndex];
-        this.drawLayer.particles[deleteIndex] = lastCell;
-        this.drawLayer.lookup.set(this.posKey(Math.floor(lastCell.position.y / this.cellSize), Math.floor(lastCell.position.x / this.cellSize)), deleteIndex);
+        const lastCell = layer.particles[lastIndex];
+        layer.particles[deleteIndex] = lastCell;
+        layer.lookup.set(this.posKey(Math.floor(lastCell.position.y / this.cellSize), Math.floor(lastCell.position.x / this.cellSize)), deleteIndex);
       }
 
-      this.drawLayer.particles.pop();
+      layer.particles.pop();
       return true;
     }
 
@@ -116,6 +130,7 @@ class GridController {
     column: number,
     color: string
   }) {
+    const layer = this.requireLayer();
     const x = params.column * this.cellSize;
     const y = params.row * this.cellSize;
 
@@ -129,8 +144,8 @@ class GridController {
       color: params.color
     });
 
-    this.drawLayer.particles.push(particle);
-    this.drawLayer.lookup.set(this.posKey(Math.floor(y / this.cellSize), Math.floor(x / this.cellSize)), this.drawLayer.particles.length - 1);
+    layer.particles.push(particle);
+    layer.lookup.set(this.posKey(Math.floor(y / this.cellSize), Math.floor(x / this.cellSize)), layer.particles.length - 1);
 
     return particle;
   }
@@ -139,8 +154,9 @@ class GridController {
     color: string
   }
   ) {
+    const layer = this.requireLayer();
     const cellIndex = this.getCellIndex(row, col);
-    const cell = this.drawLayer.particles[cellIndex];
+    const cell = layer.particles[cellIndex];
 
     if (!cell) {
       error("Cannot find cell at pos: row - col ", row, col);
@@ -153,6 +169,10 @@ class GridController {
   }
 
   private getCellIndex(row: number, column: number) {
+    if (!this.drawLayer) {
+      return -1;
+    }
+
     const positionKey = this.posKey(row, column);
     return this.drawLayer.lookup.get(positionKey) ?? -1;
   }

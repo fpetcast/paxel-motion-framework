@@ -1,4 +1,5 @@
 import type { ILayerInstance } from "../entities/layer";
+import type { IMotionParticle } from "../entities/particle";
 import type { MotionVector2 } from "../interfaces/particle";
 import {
   SimulationConfig,
@@ -8,6 +9,8 @@ import {
 import { CollisionSystem } from "../systems/collision-system";
 import { ForceSystem } from "../systems/force-system";
 import { LoopSystem } from "../systems/loop-system";
+import { ParticleProcedureRuntime } from "../procedures/runtime";
+import type { GridOptions } from "../interfaces/grid";
 import { warn } from "../utils/log";
 
 const MAX_DELTA_MS = 200;
@@ -34,6 +37,10 @@ class Simulation {
   private loopFrameId: number | null = null;
   private running = false;
   private modCompanion: ModCompanion | null = null;
+  private procedureRuntime: ParticleProcedureRuntime;
+  private stepCount = 0;
+  private manualFrameSet = false;
+  private manualFrame = 0;
 
   get isRunning(): boolean {
     return this.running;
@@ -46,6 +53,12 @@ class Simulation {
 
   /** Render-only particles produced by the active mod companion. */
   get modRenderParticles() {
+    if (this.modCompanion) {
+      // Draws can happen while playback is stopped, when no step() has run
+      // yet to refresh the proxy layers held by companions such as phosphor.
+      this.procedureRuntime.sync();
+    }
+
     return this.modCompanion?.getRenderParticles() ?? [];
   }
 
@@ -57,12 +70,88 @@ class Simulation {
     private context: SimulationContext,
     config: SimulationConfig = {},
   ) {
-    this.targetFPS = config.targetFPS ?? DEFAULT_TARGET_FPS;
-    this.maxFPS = config.maxFPS ?? DEFAULT_MAX_FPS;
+    this.targetFPS = this.validFPS(config.targetFPS, DEFAULT_TARGET_FPS);
+    this.maxFPS = this.validFPS(config.maxFPS, DEFAULT_MAX_FPS);
 
     this.loopSystem = new LoopSystem(config.loop);
     this.forceSystem = new ForceSystem(config.force);
     this.collisionSystem = new CollisionSystem(config.collision);
+
+    const grid = context.grid ?? {
+      rows: 32,
+      columns: 32,
+      cellSize: Math.max(1, Math.floor(context.canvas.width / 32)),
+    };
+    this.procedureRuntime = new ParticleProcedureRuntime(
+      context.layers,
+      grid,
+      this.loopSystem.loopAfterMs / 1000,
+    );
+  }
+
+  setGridOptions(grid: GridOptions): void {
+    this.procedureRuntime.setGrid(grid);
+  }
+
+  setLoopDuration(seconds: number): boolean {
+    const loopMs = seconds * 1000;
+
+    if (
+      typeof seconds !== "number" ||
+      !Number.isFinite(seconds) ||
+      !Number.isFinite(loopMs) ||
+      seconds <= 0
+    ) {
+      warn("Loop duration must be a finite positive number");
+      return false;
+    }
+
+    this.loopSystem.setLoopAfter(loopMs);
+    this.procedureRuntime.setLoopDuration(seconds);
+    return true;
+  }
+
+  setLayerProcedures(layer: ILayerInstance, chain: unknown): boolean {
+    return this.procedureRuntime.setLayerProcedures(layer.name, chain);
+  }
+
+  getRenderParticles(): IMotionParticle[] {
+    if (!this.procedureRuntime.hasChains()) {
+      return this.context.layers.getParticles();
+    }
+
+    return this.procedureRuntime.getRenderParticles();
+  }
+
+  renderFrame(frameIndex: number): boolean {
+    if (this.running || !Number.isInteger(frameIndex) || frameIndex < 0) {
+      return false;
+    }
+
+    if (!this.manualFrameSet || frameIndex < this.manualFrame) {
+      this.resetState(false);
+      this.manualFrameSet = true;
+      this.manualFrame = 0;
+    }
+
+    if (frameIndex === 0) {
+      this.procedureRuntime.setTime(0, 0);
+      if (this.procedureRuntime.hasChains()) {
+        this.procedureRuntime.sync();
+      }
+      this.context.onFrame();
+      return true;
+    }
+
+    while (this.manualFrame < frameIndex) {
+      this.elapsedMs += this.frameDuration;
+      this.stepCount += 1;
+      this.manualFrame += 1;
+      this.step(this.frameDuration);
+    }
+
+    this.context.onFrame();
+    return true;
   }
 
   start() {
@@ -73,6 +162,7 @@ class Simulation {
     this.running = true;
     this.lastTime = performance.now();
     this.accumulator = 0;
+    this.manualFrameSet = false;
 
     this.loop();
   }
@@ -95,6 +185,10 @@ class Simulation {
    * becomes visible and unfrozen, regardless of current visibility.
    */
   reset() {
+    this.resetState(true);
+  }
+
+  private resetState(notify: boolean) {
     this.loopSystem.resetTimer();
 
     this.context.layers.getAll().forEach((layer) => {
@@ -108,11 +202,23 @@ class Simulation {
 
     this.accumulator = 0;
     this.elapsedMs = 0;
+    this.stepCount = 0;
+    this.manualFrameSet = false;
+    this.manualFrame = 0;
+    this.procedureRuntime.reset();
     this.modCompanion?.reset(this.context.layers);
-    this.context.onFrame();
+
+    if (notify) {
+      this.context.onFrame();
+    }
   }
 
   setFPS(fps: number) {
+    if (!this.isValidFPS(fps)) {
+      warn("FPS must be a finite positive number");
+      return;
+    }
+
     if (fps > this.maxFPS) {
       warn("The max fps limit is set to", this.maxFPS);
       return;
@@ -121,11 +227,20 @@ class Simulation {
     this.targetFPS = fps;
   }
 
+  private validFPS(value: number | undefined, fallback: number): number {
+    return value !== undefined && this.isValidFPS(value) ? value : fallback;
+  }
+
+  private isValidFPS(value: number): boolean {
+    return typeof value === "number" && Number.isFinite(value) && value > 0;
+  }
+
   /** Drops a layer from every system, so a removed layer is no longer simulated. */
   forgetLayer(layer: ILayerInstance) {
     this.loopSystem.unregister(layer);
     this.forceSystem.unregister(layer);
     this.collisionSystem.unregister(layer);
+    this.procedureRuntime.forgetLayer(layer.name);
     this.modCompanion?.forgetLayer(layer);
   }
 
@@ -152,10 +267,11 @@ class Simulation {
 
     const dt = Math.min(currentTime - this.lastTime, MAX_DELTA_MS);
     this.lastTime = currentTime;
-    this.elapsedMs += dt;
     this.accumulator = Math.min(this.accumulator + dt, MAX_ACCUMULATED_MS);
 
     while (this.accumulator >= this.frameDuration) {
+      this.elapsedMs += this.frameDuration;
+      this.stepCount += 1;
       this.step(this.frameDuration);
       this.accumulator -= this.frameDuration;
     }
@@ -169,6 +285,7 @@ class Simulation {
 
   /** One fixed tick: exactly one frame duration of simulated time. */
   private step(dt: number) {
+    this.procedureRuntime.setTime(this.elapsedMs / 1000, this.stepCount);
     this.loopSystem.update(dt);
 
     const layers = this.context.layers.getAll();
@@ -252,7 +369,18 @@ class Simulation {
     }
 
     this.loopSystem.checkLoop();
-    this.modCompanion?.update(this.frameDuration / 1000, this.context.layers);
+
+    if (this.procedureRuntime.hasChains()) {
+      this.procedureRuntime.sync();
+      this.modCompanion?.update(this.frameDuration / 1000, this.procedureRuntime.getLayersView());
+    } else {
+      if (this.modCompanion) {
+        // Keep any proxy references retained by a companion in sync after the
+        // last procedure chain has been removed.
+        this.procedureRuntime.sync();
+      }
+      this.modCompanion?.update(this.frameDuration / 1000, this.context.layers);
+    }
   }
 }
 

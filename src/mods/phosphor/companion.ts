@@ -67,12 +67,13 @@ class PhosphorCompanion implements ModCompanion {
 
   forgetLayer(layer: Layer) {
     this.previous.forEach((history, id) => {
-      if (history.layer === layer) {
+      if (history.layer === layer || history.layer._id === layer._id) {
         this.previous.delete(id);
       }
     });
     this.afterimages = this.afterimages.filter(
-      (afterimage) => afterimage.layer !== layer,
+      (afterimage) =>
+        afterimage.layer !== layer && afterimage.layer._id !== layer._id,
     );
   }
 
